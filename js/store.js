@@ -187,6 +187,14 @@
 		}
 		return fam;
 	};
+	// the marked bar under a point of the game window (a few pixels of slack round the icons), or null
+	CR.barAt = function (x, y) {
+		for (const b of store.data.bars) {
+			const pad = 4, x1 = b.x + (b.slots.length - 1) * b.pitch + b.size;
+			if (x >= b.x - pad && x <= x1 + pad && y >= b.y - pad && y <= b.y + b.size + pad) { return b; }
+		}
+		return null;
+	};
 	store.readerBars = () => store.data.bars.map((b) => ({ x: b.x, y: b.y, size: b.size, pitch: b.pitch, count: b.slots.length, watch: b.slots.map((s) => (!s.ab ? 0 : (s.ab === "wspec" || s.ab === "eof" ? 2 : 1))) }));   // 2 = a special: it darkens, but shows no number
 	store.abilityAt = (bar, col) => { const b = store.data.bars[bar]; return b && b.slots[col] ? b.slots[col].ab || null : null; };
 	store.lang = () => store.data.look.lang || (/^pt/i.test((window.navigator && navigator.language) || "") ? "pt" : "en");

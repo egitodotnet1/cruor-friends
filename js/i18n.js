@@ -3,12 +3,16 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.2.0";
+	CR.VERSION = "0.2.1";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",
 		"Gold = the best ability ready now on your bar; purple = the other choice when the gold one is an ultimate. A rotation you follow always comes first.":
 			"Dourado = a melhor habilidade pronta agora na sua barra; roxo = a outra escolha quando a dourada é uma suprema. Uma rotação que você segue sempre vem primeiro.",
+		"adrenaline {0}%": "adrenalina {0}%", "adrenaline 100+%": "adrenalina 100+%", "adrenaline not found": "adrenalina não encontrada",
+		"Predict ON": "Previsão LIGADA", "Predict OFF": "Previsão DESLIGADA",
+		"Hotkey: Alt+1 with the mouse over one of your marked bars switches predict on or off.":
+			"Atalho: Alt+1 com o mouse sobre uma das suas barras marcadas liga ou desliga a previsão.",
 		"Play": "Jogar", "Rotations": "Rotações", "My bars": "Minhas barras", "Look": "Visual", "Help": "Ajuda",
 		"All": "Todas", "Magic": "Magia", "Ranged": "Distância", "Melee": "Corpo a corpo", "Other": "Outras", "Mine": "Minhas",
 		"standing by": "aguardando", "open this page inside Alt1": "abra esta página dentro do Alt1", "mark your action bar (My bars)": "marque sua barra de ação (Minhas barras)",

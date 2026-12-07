@@ -5,8 +5,8 @@
 // The choosing part (PRIORITY, ULTS, pick) is a line-for-line port of CRUOR's own predictor (its pure pick(), 12-04 v3), checked
 // against the Python answers by dev/test_predict.js. Its live inputs here come from pixels only:
 //   - ready = the slot's icon is lit (at least LIT of its own brightest look) and shows no new countdown number;
-//   - adrenaline = not read from the screen: the game greys an ability the bar cannot pay, so a lit spender proves the bar holds its
-//     cost. The estimate is the largest cost a lit slot proves (a lit ultimate = a full bar);
+//   - adrenaline = read from the bar by adren.js (0.2.1); when the bar is not found, the old estimate: the game greys an ability the
+//     bar cannot pay, so a lit spender proves the bar holds its cost (the largest cost a lit slot proves; a lit ultimate = a full bar);
 //   - style = the combat style with the most lit abilities on the marked bars.
 (function () {
 	const CR = (window.CR = window.CR || {});
@@ -202,7 +202,7 @@
 			return best;
 		}
 		// the state the painter draws, or null (not fighting, nothing to say)
-		state(reader, now) {
+		state(reader, now, adrRead) {
 			if (!this.slots || !this.slots.length) { return null; }
 			const rd = this.readSlots(reader);
 			const fighting = rd && reader.lastSweep > -1e8 && now - reader.lastSweep <= COMBAT_S;
@@ -215,10 +215,12 @@
 			const lst = PRIORITY[style], need = {};
 			for (const e of lst) { if (!(e[0] in need)) { need[e[0]] = e[1]; } }
 			let adr = 0;
-			for (const e of lst) {
+			const readOk = typeof adrRead === "number" && Number.isFinite(adrRead);
+			for (const e of readOk ? [] : lst) {
 				const i = this.slotFor(idOf(e[0]));
 				if (i >= 0 && lit[i]) { adr = Math.max(adr, (ULTS[style] || []).includes(e[0]) || e[1] >= FULL ? 100 : e[1]); }
 			}
+			if (readOk) { adr = adrRead; }
 			const ready = (nm, k) => {
 				const id = idOf(nm), i = this.slotFor(id);
 				if (i < 0 || !lit[i]) { return false; }
@@ -249,7 +251,7 @@
 			const steps = names.map(stepOf), alt = altN ? stepOf(altN, 0) : null;
 			const sname = { magic: "Magic", ranged: "Ranged", melee: "Melee" }[style];   // ui.js puts the words in the player's language
 			this.last = { active: true, mode: "predict", plan: "Predict", title: sname, idx: 0, n: 0,
-				style, steps, alt: alt && steps[0].ult ? { name: alt.name, rect: alt.rect } : null, swaps: [], extras: [], tick_epoch: due, adr };
+				style, steps, alt: alt && steps[0].ult ? { name: alt.name, rect: alt.rect } : null, swaps: [], extras: [], tick_epoch: due, adr, adrRead: readOk };
 			this.lastOk = now;
 			return this.last;
 		}

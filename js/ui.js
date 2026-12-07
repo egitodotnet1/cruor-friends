@@ -31,6 +31,8 @@
 	const reader = new CR.Reader();
 	// predict mode (0.2.0): with no rotation followed, the same looks feed CR.Predictor (gold = best next ability, purple = the other choice)
 	const predictor = new CR.Predictor({ lang: () => lang() });
+	const adren = new CR.Adren();                                // 0.2.1: the adrenaline bar, found near the marked bars
+	let adrT = -1e9, adrV = null;
 	let predictBars = "";
 	const predictOn = () => st.data.look.predict !== false && st.data.bars.length > 0 && A.has();
 	let brain = null, loopT = null, tab = "play", playSet = null, playPart = 0, flash = "";
@@ -49,7 +51,7 @@
 		const t0 = Date.now();
 		if (predicting) {
 			const key = JSON.stringify(st.readerBars()) + JSON.stringify(st.data.bars.map((b) => b.slots.map((x) => x.ab)));
-			if (key !== predictBars) { predictBars = key; reader.setBars(st.readerBars()); predictor.setBars(st.data.bars); }
+			if (key !== predictBars) { predictBars = key; reader.setBars(st.readerBars()); predictor.setBars(st.data.bars); adren.reset(); adrV = null; }
 		}
 		reader.sample(CR.now());
 		if (brain.following) { brain.idle(reader.lastBusy); }
@@ -61,8 +63,11 @@
 	}
 	// the predictor's state with its title in the player's language
 	function predictState() {
-		const s = predictor.state(reader, CR.now());
-		return s ? Object.assign({}, s, { title: `${T("Predict")} · ${T(s.title)}` }) : null;
+		const now = CR.now();
+		if (now - adrT >= 0.3) { adrT = now; adrV = adren.read(st.data.bars, now); }   // a small extra capture, about 3 a second
+		const s = predictor.state(reader, now, adrV);
+		const ad = adrV == null ? T("adrenaline not found") : (adrV > 100 ? T("adrenaline 100+%") : T("adrenaline {0}%", Math.round(adrV)));
+		return s ? Object.assign({}, s, { title: `${T("Predict")} · ${T(s.title)} · ${ad}` }) : null;
 	}
 	// start looking for predict when nothing else runs (it stops by itself when switched off or when a rotation is followed)
 	function startPredict() { if (!loopT && !brain.following && predictOn()) { predictBars = ""; loop(); } }
@@ -79,6 +84,19 @@
 		flash = "";
 		if (!loopT) { loop(); }
 		render();
+	}
+	// Alt1's own Alt+1 (the alt1pressed event): only with the mouse over a marked bar, so other apps keep their Alt+1 everywhere else
+	function onAlt1(e) {
+		const m = e && (e.mouseRs || (typeof e.x === "number" ? { x: e.x, y: e.y } : null));
+		const b = m ? CR.barAt(m.x, m.y) : null;
+		if (!b) { return false; }
+		const L = st.data.look;
+		L.predict = L.predict === false;
+		st.save();
+		if (L.predict) { startPredict(); } else if (!brain.following) { P.setState(null); P.clear(); }
+		P.toast(L.predict ? T("Predict ON") : T("Predict OFF"), CR.slotRect(b, 0));
+		render();
+		return true;
 	}
 	function stop() { brain.stop(); P.setState(null); P.clear(); render(); startPredict(); }
 	// the stored data was replaced as a whole (a backup restored): nothing on screen may keep pointing at the old data
@@ -171,6 +189,7 @@
 				onchange: (e) => { L.predict = e.target.checked; st.save(); if (L.predict) { startPredict(); } else if (!brain.following) { P.setState(null); P.clear(); } render(); } }),
 				T("with no rotation followed, frame my best next ability"))),
 			h("p", { class: "dim" }, T("Gold = the best ability ready now on your bar; purple = the other choice when the gold one is an ultimate. A rotation you follow always comes first.")),
+			h("p", { class: "dim" }, T("Hotkey: Alt+1 with the mouse over one of your marked bars switches predict on or off.")),
 			h("h3", {}, T("When it runs")),
 			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.loop !== false, onchange: (e) => { L.loop = e.target.checked; st.save(); brain.loop = L.loop; } }),
 				T("start over when the rotation ends"))),
@@ -621,9 +640,10 @@
 		tab = st.data.bars.length ? "play" : "bars";
 		render();
 		startPredict();
+		if (A.has()) { alt1.events = alt1.events || {}; alt1.events.alt1pressed = alt1.events.alt1pressed || []; alt1.events.alt1pressed.push(onAlt1); }
 		setInterval(() => { if (tab === "play") { const ul = document.querySelector("ul.status"); if (ul) { ul.replaceChildren(...statusItems().map(([ok, text]) => h("li", { class: ok ? "ok" : "no" }, text))); } } }, 1000);
 		window.addEventListener("beforeunload", () => { try { P.clear(); } catch (e) { /* closing */ } });
 	}
-	CR.ui = { render, follow, stop, report, state: { ed, bw }, setTab: (t) => { tab = t; render(); }, pick: (name, part) => { playSet = name; playPart = part | 0; } };
+	CR.ui = { alt1pressed: onAlt1, render, follow, stop, report, state: { ed, bw }, setTab: (t) => { tab = t; render(); }, pick: (name, part) => { playSet = name; playPart = part | 0; } };
 	if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", start); } else { start(); }
 })();

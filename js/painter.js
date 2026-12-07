@@ -38,6 +38,14 @@
 		if (next <= t) { next += Math.ceil((t - next) / TICK + 1e-9) * TICK; }
 		drawTimer = setTimeout(schedule, Math.max(0, (next - t) * 1000));
 	}
+	// a short line of text above a bar for 1.5 s (the Alt+1 switch); its own group, so the marks are not touched
+	P.toast = function (text, rect) {
+		if (!CR.A.canOverlay() || typeof alt1.overLayText !== "function") { return false; }
+		const k = K();
+		alt1.overLaySetGroup("cruorf_toast"); alt1.overLayClearGroup("cruorf_toast");
+		alt1.overLayText(text, mix(255, 224, 110), 14, Math.round(rect[0] * k), Math.max(0, Math.round((rect[1] - 22) * k)), 1500);
+		return true;
+	};
 	P.clear = function () {
 		lastKey = "";
 		if (!CR.A.canOverlay()) { return; }
