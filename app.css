@@ -1,0 +1,109 @@
+/* Cruor, friends' version. The card is CRUOR's own (flat chrome, a tan top line, no glow, no gradients); the menu follows it. */
+html, body { margin: 0; height: 100%; background: rgb(24,22,20); color: rgb(236,228,208); font: 12px "Segoe UI", sans-serif; }
+/* No stock browser chrome (his 12-05 "this ugly bar cant be white"): every built-in control wears the card's colours. */
+html { color-scheme: dark; }
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: rgb(18,16,14); }
+::-webkit-scrollbar-thumb { background: rgb(74,64,46); border: 1px solid rgb(18,16,14); }
+::-webkit-scrollbar-thumb:hover { background: rgb(140,116,70); }
+::-webkit-scrollbar-corner, ::-webkit-resizer { background: rgb(18,16,14); }
+::selection { background: rgb(104,84,46); color: rgb(255,246,200); }
+:focus { outline: none; }
+:focus-visible { outline: 1px solid rgb(180,150,102); outline-offset: 0; }
+input[type=checkbox] { accent-color: rgb(236,186,44); }
+select, option, optgroup { background: rgb(14,11,9); color: rgb(236,228,208); }
+optgroup { color: rgb(180,150,102); font-style: normal; }
+::placeholder { color: rgb(110,98,80); }
+body { display: flex; flex-direction: column; overflow: hidden; }
+* { box-sizing: border-box; }
+
+#card { flex: none; border: 1px solid rgb(53,46,34); border-top: 2px solid rgb(180,150,102); padding: 6px 9px; user-select: none; }
+.hdr { display: flex; align-items: center; gap: 6px; line-height: 14px; }
+.brand { width: 8px; height: 8px; background: rgb(222,54,78); flex: none; }
+.logo { font-weight: 700; color: rgb(180,150,102); flex: none; }
+#title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgb(184,145,82); }
+#prog { color: rgb(140,124,98); flex: none; }
+.track { height: 2px; margin: 4px 0 5px 0; background: rgb(40,36,31); }
+#fill { height: 100%; width: 0; background: rgb(236,186,44); }
+.next { display: flex; align-items: center; gap: 8px; }
+#nx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; font-weight: 700; }
+#segs { display: flex; gap: 2px; flex: none; padding: 1px; background: rgb(14,11,9); }
+#segs i { width: 9px; height: 4px; background: rgb(104,84,46); }
+#segs i.on { background: rgb(236,186,44); }
+#segs.now i { background: rgb(255,224,110); }
+#then { margin-top: 4px; min-height: 15px; color: rgb(150,138,116); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#then b { color: rgb(200,190,168); font-weight: 600; }
+.swap { color: rgb(255,140,40); font-weight: 700; margin-right: 4px; }
+.idle #nx { color: rgb(140,124,98); font-size: 13px; font-weight: 600; }
+.idle #title { color: rgb(140,124,98); }
+
+#app { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid rgb(53,46,34); border-top: 0; }
+@media (max-height: 150px) { #app { display: none; } }
+#tabs { display: flex; flex: none; border-bottom: 1px solid rgb(53,46,34); }
+#tabs button { flex: 1 1 auto; white-space: nowrap; background: rgb(24,22,20); color: rgb(150,138,116); border: 0; border-right: 1px solid rgb(53,46,34); padding: 5px 4px; font: inherit; cursor: pointer; }
+#tabs button:last-child { border-right: 0; }
+#tabs button.on { color: rgb(236,186,44); background: rgb(34,31,27); box-shadow: inset 0 -2px 0 rgb(236,186,44); }
+#view { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 9px; }
+#foot { flex: none; padding: 3px 9px; color: rgb(110,98,80); border-top: 1px solid rgb(40,36,31); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+h3 { margin: 10px 0 5px 0; font-size: 12px; color: rgb(180,150,102); font-weight: 700; }
+h3:first-child { margin-top: 0; }
+p { margin: 4px 0; line-height: 1.45; }
+.dim { color: rgb(150,138,116); }
+.warn { color: rgb(255,140,40); }
+.bad { color: rgb(255,120,120); }
+.good { color: rgb(120,200,120); }
+.row { display: flex; gap: 6px; align-items: center; margin: 5px 0; flex-wrap: wrap; }
+.grow { flex: 1; min-width: 60px; }
+button, select, input, textarea { font: inherit; color: rgb(236,228,208); background: rgb(14,11,9); border: 1px solid rgb(74,64,46); }
+button { background: rgb(40,36,31); padding: 3px 8px; cursor: pointer; }
+button:hover { border-color: rgb(140,124,98); }
+button.go { border-color: rgb(236,186,44); color: rgb(236,186,44); }
+button.stop { border-color: rgb(222,54,78); color: rgb(255,120,136); }
+button.mini { padding: 1px 5px; }
+button:disabled { opacity: 0.4; cursor: default; }
+select, input { padding: 3px 4px; }
+input[type=number] { width: 58px; }
+input[type=checkbox] { margin: 0 4px 0 0; vertical-align: -2px; }
+textarea { width: 100%; height: 76px; padding: 5px; font: 11px Consolas, monospace; resize: vertical; }
+ul.status { list-style: none; margin: 4px 0; padding: 0; }
+ul.status li { padding: 1px 0 1px 16px; position: relative; }
+ul.status li::before { content: ""; position: absolute; left: 2px; top: 6px; width: 7px; height: 7px; background: rgb(104,84,46); }
+ul.status li.ok::before { background: rgb(96,190,96); }
+ul.status li.no::before { background: rgb(222,54,78); }
+
+/* a rotation as bars of tiles, the way Rotation Master shows them */
+.part { border: 1px solid rgb(53,46,34); margin: 6px 0; padding: 5px; }
+.part.on { border-color: rgb(140,116,70); }
+.part .phead { display: flex; gap: 4px; align-items: center; margin-bottom: 4px; }
+.part .phead input { flex: 1; min-width: 0; background: transparent; border-color: transparent; color: rgb(184,145,82); font-weight: 600; }
+.part .phead input:focus { border-color: rgb(74,64,46); background: rgb(14,11,9); }
+.strip { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; min-height: 30px; }
+.tile { position: relative; height: 28px; min-width: 28px; display: inline-flex; align-items: center; justify-content: center; background: rgb(14,11,9);
+	border: 1px solid rgb(74,64,46); cursor: pointer; font-size: 11px; line-height: 1; user-select: none; }
+.tile img { width: 26px; height: 26px; display: block; }
+.tile.txt { padding: 0 5px; max-width: 150px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tile.gear { border-color: rgb(170,96,30); color: rgb(255,170,90); }
+.tile.spec { border-color: rgb(200,110,30); color: rgb(255,196,120); }
+.tile.basic { color: rgb(200,190,168); }
+.tile.unknown { border: 1px dashed rgb(255,120,120); color: rgb(255,150,150); }
+.tile.sel { outline: 2px solid rgb(236,186,44); outline-offset: 0; z-index: 1; }
+.tile.endcap { border-style: dashed; color: rgb(110,98,80); }
+.sep { color: rgb(90,80,62); font-size: 10px; }
+.palette { display: flex; flex-wrap: wrap; gap: 3px; max-height: 132px; overflow-y: auto; padding: 4px; border: 1px solid rgb(53,46,34); background: rgb(18,16,14); }
+.chips { display: flex; gap: 3px; flex-wrap: wrap; }
+.chips button.on { border-color: rgb(236,186,44); color: rgb(236,186,44); }
+.unk { border: 1px solid rgb(120,60,60); padding: 5px; margin: 5px 0; }
+.unk .row { margin: 3px 0; }
+
+.scrollx { overflow-x: auto; border: 1px solid rgb(53,46,34); }
+canvas.pic.wide { max-width: none; border: 0; cursor: default; }
+canvas.pic { display: block; max-width: 100%; border: 1px solid rgb(53,46,34); cursor: crosshair; image-rendering: pixelated; background: rgb(14,11,9); }
+.slots { display: grid; grid-template-columns: 30px 34px 1fr 54px; gap: 3px 5px; align-items: center; margin: 6px 0; }
+.slots .n { color: rgb(110,98,80); text-align: right; }
+.slots canvas, .slots img { width: 32px; height: 32px; border: 1px solid rgb(53,46,34); image-rendering: pixelated; }
+.slots select { width: 100%; min-width: 0; }
+.slots input { width: 100%; }
+.slots .unsure select { border-color: rgb(255,140,40); }
+.barcard { border: 1px solid rgb(53,46,34); padding: 5px; margin: 5px 0; }
+.kbd { display: inline-block; padding: 0 4px; border: 1px solid rgb(74,64,46); background: rgb(14,11,9); font: 11px Consolas, monospace; }

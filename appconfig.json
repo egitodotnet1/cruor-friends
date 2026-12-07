@@ -1,0 +1,16 @@
+{
+	"appName": "Cruor",
+	"description": "Cruor (friends' test): follows a rotation you typed and marks your next ability on your own action bar, tick by tick. It only looks at the game and draws on it: it never presses anything.",
+	"appUrl": "./index.html",
+	"configUrl": "./appconfig.json",
+	"iconUrl": "./icon.png",
+	"defaultWidth": 420,
+	"defaultHeight": 620,
+	"minWidth": 220,
+	"minHeight": 86,
+	"maxWidth": 1000,
+	"maxHeight": 1200,
+	"requestHandlers": [],
+	"activators": [],
+	"permissions": "pixel,overlay"
+}

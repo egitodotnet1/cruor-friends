@@ -1,0 +1,605 @@
+"use strict";
+// ui.js - the menu in the Alt1 window (Play, Rotations, My bars, Look, Help) and the loop that follows the player.
+// Rotations are entered the way Rotation Master does it: a rotation has parts, a part is a bar of tiles, tiles come from a palette of
+// ability pictures or from the Share box (Import / Export rotation / Export part / Clear). The Share box also reads plain names and
+// the Combat Recorder's text.
+(function () {
+	const CR = (window.CR = window.CR || {});
+	const st = CR.store, A = CR.A, P = CR.paint, B = CR.bars, T = (s, ...a) => CR.t(s, ...a);
+	const $ = (id) => document.getElementById(id);
+	const STYLES = [["all", "All"], ["magic", "Magic"], ["ranged", "Ranged"], ["melee", "Melee"], ["other", "Other"], ["custom", "Mine"]];
+
+	function h(tag, attrs, ...kids) {
+		const e = document.createElement(tag);
+		for (const [k, v] of Object.entries(attrs || {})) {
+			if (v == null || v === false) { continue; }
+			if (k === "class") { e.className = v; }
+			else if (k === "text") { e.textContent = v; }
+			else if (k.slice(0, 2) === "on") { e.addEventListener(k.slice(2), v); }
+			else if (k === "value") { e.value = v; }
+			else if (k === "checked" || k === "disabled" || k === "selected") { e[k] = !!v; }
+			else { e.setAttribute(k, v === true ? "" : v); }
+		}
+		for (const c of kids.flat(3)) { if (c != null && c !== false) { e.append(c.nodeType ? c : document.createTextNode(String(c))); } }
+		return e;
+	}
+	const btn = (label, fn, cls, title) => h("button", { class: cls || "", onclick: fn, title: title || null }, label);
+	const lang = () => st.lang();
+	const abName = (a) => CR.abilityName(a, lang());
+
+	// ---- following ----------------------------------------------------------------------------------------------------------------------
+	const reader = new CR.Reader();
+	let brain = null, loopT = null, tab = "play", playSet = null, playPart = 0, flash = "";
+	function wire() {
+		brain = new CR.Brain({ slotOf: CR.slotOf, lang });
+		reader.onSweep = (ts) => brain.onSweep(ts);
+		reader.onIdent = (ts, slot) => brain.onIdent(ts, slot ? st.abilityAt(slot.bar, slot.col) : null, !!slot);
+		CR.debug = { reader, brain };                        // for the Help tab's report (and for tests)
+	}
+	function loop() {
+		loopT = null;
+		// Keep looking until the last press has been named (the look for its number ends up to 0.9 s after the bar went dark): without
+		// this, the last press of a rotation that does not start over was never checked, and a wrong one counted as right.
+		if (!brain.following && !reader.pending) { P.setState(null); if (tab === "play") { render(); } return; }
+		const t0 = Date.now();
+		reader.sample(CR.now());
+		if (brain.following) { brain.idle(reader.lastBusy); }
+		P.setState(brain.state());
+		// A look every `period` from start to start, not `period` after the look ended: a capture that waits for the game's next frame
+		// (Alt1's OpenGL capture) then no longer slows the pace twice. At least 15 ms stay free for the page itself.
+		const period = Math.max(110, Math.min(1000, A.interval()));
+		loopT = setTimeout(loop, Math.max(15, period - (Date.now() - t0)));
+	}
+	function follow() {
+		const combo = st.data.combos[playSet];
+		if (!combo) { return; }
+		if (!st.data.bars.length) { flash = T("Mark your action bar first (My bars): Cruor follows you by watching it."); render(); return; }
+		brain.loop = st.data.look.loop !== false;
+		brain.idleRestart = Number(st.data.look.idleRestart) || 0;
+		reader.setBars(st.readerBars());
+		if (!brain.follow(combo, playPart)) { flash = T("This part has no presses in it."); render(); return; }
+		st.data.active = { set: playSet, part: playPart }; st.save();
+		flash = "";
+		if (!loopT) { loop(); }
+		render();
+	}
+	function stop() { brain.stop(); P.setState(null); P.clear(); render(); }
+	// the stored data was replaced as a whole (a backup restored): nothing on screen may keep pointing at the old data
+	function afterRestore() {
+		brain.stop(); P.setState(null); P.clear();
+		reader.setBars(st.readerBars());
+		Object.assign(bw, { step: 0, first: null, last: null, zoom: null, draft: null, edit: -1, msg: "", loose: false, borrowed: false });
+		Object.assign(ed, { set: null, part: 0, sel: -1, unknown: [], readAs: [] });
+		playSet = null; playPart = 0; flash = "";
+	}
+	function refollowIfEdited(name) {                        // the rotation being followed was edited: start it again from its part
+		if (brain.following && brain.combo && brain.combo.set === name) { brain.follow(st.data.combos[name], Math.min(brain.part, st.data.combos[name].parts.length - 1)); }
+	}
+	function idleTexts() {
+		P.idleTitle = T("standing by");
+		P.idleLine = !A.has() ? T("open this page inside Alt1") : (!st.data.bars.length ? T("mark your action bar (My bars)") : T("no rotation running"));
+	}
+
+	// ---- tabs ---------------------------------------------------------------------------------------------------------------------------
+	function render() {
+		idleTexts();
+		const tabs = $("tabs");
+		tabs.replaceChildren(...[["play", "Play"], ["rot", "Rotations"], ["bars", "My bars"], ["look", "Look"], ["help", "Help"]]
+			.map(([id, label]) => h("button", { class: tab === id ? "on" : "", onclick: () => { tab = id; render(); } }, T(label))));
+		const v = $("view");
+		const keep = v.scrollTop;
+		v.replaceChildren(...({ play: viewPlay, rot: viewRot, bars: viewBars, look: viewLook, help: viewHelp }[tab])());
+		v.scrollTop = keep;
+		$("foot").textContent = st.ok ? `Cruor ${CR.VERSION} · ${T("reads the screen and draws on it; presses nothing")}` : T("Your changes could not be saved (Alt1's storage is full or switched off).");
+		$("foot").className = st.ok ? "" : "bad";
+		if (!brain.following) { P.setState(null); }
+	}
+
+	// ---- Play ---------------------------------------------------------------------------------------------------------------------------
+	function statusItems() {
+		const out = [], sz = A.size(), bars = st.data.bars;
+		out.push([A.has(), A.has() ? T("Alt1 found") : T("Not inside Alt1: open this page as an Alt1 app")]);
+		if (A.has()) {
+			out.push([A.linked(), A.linked() ? T("Game window found ({0} x {1})", sz.w, sz.h) : T("Game window not found: is RuneScape open?")]);
+			out.push([A.canPixel(), A.canPixel() ? T("May look at the game") : T("May not look at the game: allow \"pixel\" for Cruor in Alt1's settings")]);
+			out.push([A.canOverlay(), A.canOverlay() ? T("May draw on the game") : T("May not draw on the game: allow \"overlay\" for Cruor in Alt1's settings")]);
+		}
+		if (!st.ok) { out.push([false, T("Your changes could not be saved (Alt1's storage is full or switched off).")]); }
+		const nAb = bars.reduce((n, b) => n + b.slots.filter((s) => s.ab).length, 0);
+		out.push([bars.length > 0, bars.length ? T("{0} bar(s) marked, {1} abilities set", bars.length, nAb) : T("No bar marked yet: go to My bars")]);
+		if (brain.following) {
+			const rs = reader.status(CR.now());
+			const seen = rs.age != null && rs.age < 1.5;
+			if (seen && rs.black) { out.push([false, T("Alt1's picture of your bar is black. In Alt1's settings, try another capture mode.")]); }
+			out.push([seen, seen ? T("Seeing your bar; {0} press(es) seen", rs.sweeps) + (rs.sinceSweep != null ? " · " + T("last {0} s ago", rs.sinceSweep.toFixed(1)) : "")
+				: T("Cannot see your bar right now (game minimised or covered?)")]);
+			const pc = rs.pace;
+			if (seen && pc && pc.n >= 10 && pc.rate < 2.5) {
+				out.push([false, T("Only {0} looks a second at your bar (the game is drawing few frames, or Alt1's capture is slow): presses can be missed.", pc.rate.toFixed(1))]);
+			}
+		}
+		return out;
+	}
+	function viewPlay() {
+		const names = st.names();
+		if (!names.includes(playSet)) { const a = st.data.active; playSet = a && names.includes(a.set) ? a.set : names[0] || null; playPart = a && a.set === playSet ? a.part | 0 : 0; }
+		const combo = playSet ? st.data.combos[playSet] : null;
+		if (combo && playPart >= combo.parts.length) { playPart = 0; }
+		const on = brain.following;
+		const out = [h("h3", {}, T("Follow a rotation"))];
+		if (!combo) { out.push(h("p", { class: "dim" }, T("No rotation yet. Make one in the Rotations tab."))); }
+		else {
+			out.push(h("div", { class: "row" },
+				h("select", { class: "grow", disabled: on, onchange: (e) => { playSet = e.target.value; playPart = 0; render(); } }, names.map((n) => h("option", { value: n, selected: n === playSet }, n))),
+				combo.parts.length > 1 ? h("select", { disabled: on, onchange: (e) => { playPart = Number(e.target.value); } },
+					combo.parts.map((p, i) => h("option", { value: i, selected: i === playPart }, `${T("from")} ${p.name}`))) : null));
+			out.push(h("div", { class: "row" },
+				on ? btn(T("Stop"), stop, "stop") : btn(T("Follow"), follow, "go"),
+				btn(T("Restart"), follow, "", T("Back to the first step")),
+				btn("◀", () => { brain.nudge(-1); }, "mini", T("One step back")), btn("▶", () => { brain.nudge(1); }, "mini", T("Skip one step")),
+				h("span", { class: "dim" }, on ? T("It moves on as you press each step.") : "")));
+			const note = lang() === "pt" && combo.note_pt ? combo.note_pt : combo.note;
+			if (note) { out.push(h("p", { class: "dim" }, note)); }
+			if (flash) { out.push(h("p", { class: "warn" }, flash)); }
+			const miss = missingOnBars(combo);
+			if (st.data.bars.length && miss.length) {
+				out.push(h("p", { class: "warn" }, T("Not on your bars (no mark on the bar for these, the strip still shows them): {0}", miss.join(", "))));
+			}
+		}
+		out.push(h("h3", {}, T("Check")), h("ul", { class: "status" }, statusItems().map(([ok, text]) => h("li", { class: ok ? "ok" : "no" }, text))));
+		const L = st.data.look;
+		out.push(h("h3", {}, T("When it runs")),
+			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.loop !== false, onchange: (e) => { L.loop = e.target.checked; st.save(); brain.loop = L.loop; } }),
+				T("start over when the rotation ends"))),
+			h("div", { class: "row" }, T("back to step 1 after"), h("input", { type: "number", min: 0, max: 600, value: L.idleRestart,
+				onchange: (e) => { L.idleRestart = Math.max(0, Number(e.target.value) || 0); st.save(); brain.idleRestart = L.idleRestart; } }), T("s without a press (0 = never)")),
+			h("p", { class: "dim" }, T("Needs the game's cooldown numbers on the action bar switched on, and the bar not covered by another window.")));
+		return out;
+	}
+	function missingOnBars(combo) {
+		const seen = new Set(), out = [];
+		for (const p of combo.parts) {
+			for (const s of p.steps) {
+				const id = s.kind === "ab" ? s.ab : (s.kind === "wspec" || s.kind === "eof" ? s.kind : null);
+				if (!id || seen.has(id)) { continue; }
+				seen.add(id);
+				if (!CR.slotOf(id)) { const a = CR.ability(id); out.push(a ? abName(a) : s.name); }
+			}
+		}
+		return out;
+	}
+
+	// ---- Rotations ----------------------------------------------------------------------------------------------------------------------
+	const ed = { set: null, part: 0, sel: -1, find: "", style: "all", label: "", share: "", msg: "", unknown: [], readAs: [] };
+	function edCombo() {
+		const names = st.names();
+		if (!names.includes(ed.set)) { ed.set = names[0] || null; ed.part = 0; ed.sel = -1; }
+		const c = ed.set ? st.data.combos[ed.set] : null;
+		if (c && ed.part >= c.parts.length) { ed.part = Math.max(0, c.parts.length - 1); ed.sel = -1; }
+		return c;
+	}
+	function saveEd() { st.save(); refollowIfEdited(ed.set); }
+	function tileFor(step, sel, onclick) {
+		const a = step.kind === "ab" ? CR.ability(step.ab) : null;
+		const cls = "tile" + (sel ? " sel" : "");
+		if (a && a.icon) { return h("span", { class: cls, title: abName(a), onclick }, h("img", { src: "icons/" + a.icon, alt: abName(a) })); }
+		if (a) { return h("span", { class: cls + " txt", title: abName(a), onclick }, abName(a)); }
+		if (step.kind === "basic") { return h("span", { class: cls + " txt basic", title: T("basic abilities"), onclick }, step.count > 1 ? `${T("basic")} ×${step.count}` : T("basic")); }
+		if (step.kind === "wspec" || step.kind === "eof") { return h("span", { class: cls + " txt spec", title: step.name, onclick }, step.name); }
+		if (step.unknown) { return h("span", { class: cls + " txt unknown", title: T("not understood: see below"), onclick }, "? " + step.name); }
+		return h("span", { class: cls + " txt gear", title: T("swap or do this first"), onclick }, step.name);
+	}
+	function insertStep(step) {
+		const c = edCombo();
+		if (!c) { return; }
+		if (!c.parts.length) { c.parts.push({ name: T("Part") + " 1", steps: [] }); ed.part = 0; ed.sel = -1; }
+		const steps = c.parts[ed.part].steps, at = ed.sel < 0 ? steps.length : ed.sel + 1;
+		steps.splice(at, 0, step);
+		ed.sel = at;
+		saveEd(); render();
+	}
+	function viewRot() {
+		const names = st.names(), c = edCombo(), out = [];
+		out.push(h("div", { class: "row" },
+			h("select", { class: "grow", onchange: (e) => { ed.set = e.target.value; ed.part = 0; ed.sel = -1; ed.msg = ""; ed.unknown = []; render(); } },
+				names.length ? names.map((n) => h("option", { value: n, selected: n === ed.set }, n)) : h("option", {}, T("(no rotation yet)"))),
+			btn(T("New"), () => { ed.set = st.putCombo({ set: st.freeName(T("My rotation")), parts: [{ name: T("Part") + " 1", steps: [] }] }); ed.part = 0; ed.sel = -1; render(); }),
+			c ? btn(T("Copy"), () => { ed.set = st.putCombo({ set: st.freeName(c.set), parts: JSON.parse(JSON.stringify(c.parts)) }, c.note); render(); }) : null,
+			c ? btn(T("Delete"), () => { if (brain.following && brain.combo && brain.combo.set === ed.set) { stop(); } st.delCombo(ed.set); ed.set = null; render(); }) : null));
+		if (c) {
+			out.push(h("div", { class: "row" }, h("span", { class: "dim" }, T("Name")),
+				h("input", { class: "grow", value: c.set, onchange: (e) => {
+					const to = e.target.value.trim(), from = ed.set;
+					if (!st.renameCombo(from, to)) { e.target.value = from; return; }
+					if (playSet === from) { playSet = to; }
+					ed.set = to;
+					const opt = Array.from(document.querySelectorAll("#view select option")).find((o) => o.value === from);
+					if (opt) { opt.value = to; opt.textContent = to; }
+				} })));
+			c.parts.forEach((p, i) => {
+				const strip = h("div", { class: "strip" });
+				p.steps.forEach((s, j) => {
+					if (j && (CR.isPress(s) || s.kind === "basic") ) { strip.append(h("span", { class: "sep" }, "›")); }
+					strip.append(tileFor(s, i === ed.part && j === ed.sel, () => { ed.part = i; ed.sel = j; render(); }));
+				});
+				strip.append(h("span", { class: "tile endcap" + (i === ed.part && ed.sel < 0 ? " sel" : ""), title: T("add at the end"), onclick: () => { ed.part = i; ed.sel = -1; render(); } }, "+"));
+				out.push(h("div", { class: "part" + (i === ed.part ? " on" : "") },
+					h("div", { class: "phead" },
+						h("input", { value: p.name, title: T("part name"), onchange: (e) => { p.name = e.target.value.trim() || p.name; saveEd(); } }),
+						h("span", { class: "dim" }, `${CR.countPresses(p.steps)} ${T("presses")}`),
+						btn("↑", () => { if (i) { c.parts.splice(i - 1, 0, c.parts.splice(i, 1)[0]); ed.part = i - 1; saveEd(); render(); } }, "mini", T("move this part up")),
+						btn("↓", () => { if (i < c.parts.length - 1) { c.parts.splice(i + 1, 0, c.parts.splice(i, 1)[0]); ed.part = i + 1; saveEd(); render(); } }, "mini", T("move this part down")),
+						btn("✕", () => { c.parts.splice(i, 1); ed.part = 0; ed.sel = -1; saveEd(); render(); }, "mini", T("delete this part"))),
+					strip));
+			});
+			const steps = c.parts[ed.part] ? c.parts[ed.part].steps : [], cur = ed.sel >= 0 ? steps[ed.sel] : null;
+			out.push(h("div", { class: "row" },
+				btn(T("+ part"), () => { c.parts.push({ name: `${T("Part")} ${c.parts.length + 1}`, steps: [] }); ed.part = c.parts.length - 1; ed.sel = -1; saveEd(); render(); }),
+				h("span", { class: "dim" }, cur ? cur.name : T("click a tile to change it; new tiles go after it")),
+				cur ? btn("◀", () => { if (ed.sel > 0) { steps.splice(ed.sel - 1, 0, steps.splice(ed.sel, 1)[0]); ed.sel--; saveEd(); render(); } }, "mini", T("move left")) : null,
+				cur ? btn("▶", () => { if (ed.sel < steps.length - 1) { steps.splice(ed.sel + 1, 0, steps.splice(ed.sel, 1)[0]); ed.sel++; saveEd(); render(); } }, "mini", T("move right")) : null,
+				cur && cur.kind === "basic" ? btn("−", () => { cur.count = Math.max(1, cur.count - 1); cur.raw = `basics x${cur.count}`; saveEd(); render(); }, "mini") : null,
+				cur && cur.kind === "basic" ? btn("+", () => { cur.count = Math.min(99, cur.count + 1); cur.raw = `basics x${cur.count}`; saveEd(); render(); }, "mini") : null,
+				cur ? btn(T("Remove"), () => { steps.splice(ed.sel, 1); ed.sel = Math.min(ed.sel, steps.length - 1); saveEd(); render(); }, "mini") : null));
+			// the palette
+			out.push(h("h3", {}, T("Add a step")));
+			out.push(h("div", { class: "row" },
+				h("input", { class: "grow", placeholder: T("find an ability"), value: ed.find, oninput: (e) => { ed.find = e.target.value; paintPalette(); } }),
+				h("div", { class: "chips" }, STYLES.map(([id, label]) => btn(T(label), () => { ed.style = id; render(); }, "mini" + (ed.style === id ? " on" : "")))))) ;
+			out.push(h("div", { class: "palette", id: "palette" }));
+			out.push(h("div", { class: "row" },
+				h("input", { class: "grow", placeholder: T("weapon, necklace or note"), value: ed.label, oninput: (e) => { ed.label = e.target.value; } })));
+			out.push(h("div", { class: "row" },
+				btn(T("Basics"), () => insertStep(CR.makeStep("basic", 1)), "", T("a basic ability (use + to make it a few in a row)")),
+				btn(T("Weapon special"), () => insertStep(CR.makeStep("wspec", ed.label.trim())), "", T("the weapon's special attack")),
+				btn(T("Necklace special"), () => insertStep(CR.makeStep("eof", ed.label.trim())), "", T("a special stored in an Essence of Finality necklace")),
+				btn(T("Swap / note"), () => { if (ed.label.trim()) { st.markNote(ed.label.trim()); insertStep(CR.makeStep("gear", ed.label.trim())); } }, "", T("something to swap or do before the next press"))));
+			setTimeout(paintPalette, 0);
+		}
+		// the Share box
+		out.push(h("h3", {}, T("Share box")),
+			h("p", { class: "dim" }, T("Paste a rotation in any of three ways: plain names (Greater Sunshine, gconc, wild magic x2), Combat Recorder text (a + b -> c), or a Rotation Master line ({Set} [Part] :gconc: > :dbreath:).")),
+			h("textarea", { id: "share", placeholder: "Greater Sunshine, gconc, dragon breath, gchain, omnipower", oninput: (e) => { ed.share = e.target.value; }, value: ed.share }),
+			h("div", { class: "row" },
+				btn(T("Import"), () => importShare(false), "go", T("as a new rotation")),
+				c ? btn(T("Add to this rotation"), () => importShare(true), "", T("as more parts of the rotation shown above")) : null,
+				c ? btn(T("Export rotation"), () => { ed.share = CR.toShareText(c); ed.msg = T("The whole rotation is in the box: select it and copy."); render(); selectShare(); }) : null,
+				c && c.parts[ed.part] ? btn(T("Export part"), () => { ed.share = CR.toShareText(c, ed.part); ed.msg = T("This part is in the box: select it and copy."); render(); selectShare(); }) : null,
+				btn(T("Clear"), () => { ed.share = ""; ed.msg = ""; ed.unknown = []; ed.readAs = []; render(); })));
+		if (ed.msg) { out.push(h("p", { class: "good" }, ed.msg)); }
+		if (ed.readAs.length) { out.push(h("p", { class: "dim" }, T("Read as: ") + ed.readAs.map((r) => `"${r.text}" → ${r.as}`).join("; "))); }
+		const unknown = unknownOf(c);
+		if (unknown.length) {
+			out.push(h("div", { class: "unk" }, h("div", { class: "warn" }, T("Not understood. Each stays in the rotation as a note until you say what it is:")),
+				unknown.map((u) => h("div", { class: "row" }, h("b", {}, u),
+					btn(T("an ability I press"), () => { st.addCustom(u); st.reparse(); refollowIfEdited(ed.set); render(); }, "mini", T("Cruor learns the name; set it on a slot in My bars to get its mark")),
+					btn(T("a swap or a note"), () => { st.markNote(u); st.reparse(); refollowIfEdited(ed.set); render(); }, "mini")))));
+		}
+		const mine = st.data.custom, marked = Object.keys(st.data.words);
+		if (mine.length || marked.length) {
+			out.push(h("h3", {}, T("Your own words")), h("p", { class: "dim" }, T("What you told Cruor about words it did not know. Remove one to be asked again.")));
+			if (mine.length) {
+				out.push(h("div", { class: "row" }, h("span", { class: "dim" }, T("abilities:")),
+					mine.map((c) => btn(`${c.en} \u2715`, () => { st.delCustom(c.id); reader.setBars(st.readerBars()); refollowIfEdited(ed.set); render(); }, "mini"))));
+			}
+			if (marked.length) {
+				out.push(h("div", { class: "row" }, h("span", { class: "dim" }, T("swaps and notes:")),
+					marked.map((k) => btn(`${k} \u2715`, () => { st.forgetWord(k); refollowIfEdited(ed.set); render(); }, "mini"))));
+			}
+		}
+		return out;
+	}
+	function unknownOf(c) {
+		const seen = new Set();
+		if (c) { for (const p of c.parts) { for (const s of p.steps) { if (s.unknown) { seen.add(s.name); } } } }
+		return Array.from(seen);
+	}
+	function paintPalette() {
+		const box = $("palette");
+		if (!box) { return; }
+		const f = CR.norm(ed.find);
+		const all = CR.ABILITIES.concat(CR.customAbilities()).filter((a) => a.id !== "wspec" && a.id !== "eof");
+		const list = all.filter((a) => (ed.style === "all" || a.style === ed.style) && (!f || [a.en, a.pt || ""].concat(a.a || []).some((k) => CR.norm(k).includes(f))));
+		box.replaceChildren(...(list.length ? list.map((a) => tileFor({ kind: "ab", ab: a.id }, false, () => insertStep(CR.makeStep("ab", a.id))))
+			: [h("span", { class: "dim" }, ed.style === "custom" ? T("Your own abilities appear here (My bars, or an unknown word marked as an ability).") : T("Nothing found."))]));
+	}
+	function selectShare() { setTimeout(() => { const t = $("share"); if (t) { t.focus(); t.select(); } }, 0); }
+	function importShare(append) {
+		const text = (ed.share || "").trim();
+		if (!text) { return; }
+		const r = CR.parseRotation(text, { words: st.data.words });
+		if (!r.parts.length) { ed.msg = T("No steps found in that text."); render(); return; }
+		const nSteps = r.parts.reduce((n, p) => n + CR.countPresses(p.steps), 0);
+		if (append && edCombo()) {
+			const c = edCombo();
+			r.parts.forEach((p) => { if (p.name === "Rotation") { p.name = `${T("Part")} ${c.parts.length + 1}`; } c.parts.push(p); });
+			ed.part = c.parts.length - 1; ed.sel = -1;
+			saveEd();
+		} else {
+			ed.set = st.putCombo({ set: st.freeName(r.set || T("My rotation")), parts: r.parts });
+			ed.part = 0; ed.sel = -1;
+		}
+		ed.readAs = r.readAs;
+		ed.msg = T("Imported: {0} part(s), {1} presses.", r.parts.length, nSteps) + (r.unknown.length ? " " + T("{0} word(s) not understood, see below.", r.unknown.length) : "");
+		ed.share = "";
+		render();
+	}
+
+	// ---- My bars ------------------------------------------------------------------------------------------------------------------------
+	const bw = { step: 0, first: null, last: null, count: 14, zoom: null, draft: null, edit: -1, msg: "", own: "", loose: false, borrowed: false };
+	let full = null;                                        // the picture of the game on a canvas (to cut zooms and slot pictures from)
+	function takePicture() {
+		const img = B.take();
+		if (!img) {
+			bw.msg = T("Could not take a picture: is the game open, and may Cruor look at it (pixel permission)?");
+			if (!B.picture) { full = null; bw.step = 0; }
+			render(); return;
+		}
+		full = document.createElement("canvas");
+		full.width = img.width; full.height = img.height;
+		full.getContext("2d").putImageData(img, 0, 0);
+		bw.step = 1; bw.first = bw.last = bw.zoom = null; bw.draft = null; bw.edit = -1;
+		bw.msg = "";
+		render();
+	}
+	const clickPos = (e, cv) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
+	function overview() {
+		const cv = h("canvas", { class: "pic", width: full.width, height: full.height });
+		const g = cv.getContext("2d");
+		g.drawImage(full, 0, 0);
+		g.lineWidth = Math.max(2, full.width / 300);
+		for (const [pt, col] of [[bw.first, "rgb(236,186,44)"], [bw.last, "rgb(80,190,255)"]]) { if (pt) { g.strokeStyle = col; g.strokeRect(pt.x - 20, pt.y - 20, 40, 40); } }
+		cv.addEventListener("click", (e) => {
+			if (bw.step !== 1 && bw.step !== 3) { return; }
+			const p = clickPos(e, cv);
+			bw.zoom = { x: Math.round(p.x), y: Math.round(p.y) }; bw.step++;
+			render();
+		});
+		return cv;
+	}
+	const ZW = 132, ZH = 66, ZF = 3;                        // the zoom shows 132 x 66 game pixels three times as large
+	function zoomView() {
+		const x0 = Math.max(0, Math.min(full.width - ZW, bw.zoom.x - ZW / 2)), y0 = Math.max(0, Math.min(full.height - ZH, bw.zoom.y - ZH / 2));
+		const cv = h("canvas", { class: "pic", width: ZW * ZF, height: ZH * ZF });
+		const g = cv.getContext("2d");
+		g.imageSmoothingEnabled = false;
+		g.drawImage(full, x0, y0, ZW, ZH, 0, 0, ZW * ZF, ZH * ZF);
+		cv.addEventListener("click", (e) => {
+			const p = clickPos(e, cv), pt = { x: Math.round(x0 + p.x / ZF), y: Math.round(y0 + p.y / ZF) };
+			if (bw.step === 2) { bw.first = pt; bw.step = 3; render(); }
+			else if (bw.step === 4) { bw.last = pt; bw.step = 5; bw.msg = T("Reading your bar..."); render(); setTimeout(runFit, 40); }
+		});
+		return cv;
+	}
+	function runFit() {
+		const giveUp = () => { bw.msg = T("Cruor could not read that picture. Take a new picture and try again."); bw.step = full && B.picture ? 1 : 0; bw.first = bw.last = null; bw.draft = null; render(); };
+		if (!B.picture || !bw.first || !bw.last) { giveUp(); return; }
+		B.loadIcons().then(() => {
+			let r;
+			try { r = B.fit(B.picture, bw.first, bw.last, bw.count, st.data.bars[0] || null); } catch (e) { giveUp(); return; }
+			if (r.error) {
+				bw.msg = r.error === "vertical" ? T("That looks like a vertical bar. This version reads bars that run left to right.")
+					: T("Those two clicks do not make a bar with {0} slots. Try again: the middle of the first icon, then the middle of the last.", bw.count);
+				bw.step = 1; bw.first = bw.last = null;
+			} else {
+				bw.draft = Object.assign({ name: `${T("Bar")} ${st.data.bars.length + 1}` }, r.bar, { slots: r.slots.map((s) => ({ ab: s.ab, key: "", sure: s.sure, score: s.score })) });
+				const read = r.slots.filter((s) => s.sure).length;
+				bw.msg = T("Found {0} slots; {1} abilities recognised. Check the boxes sit on the icons, set the rest by hand, then Save.", bw.count, read);
+				// MEASURED: a picture taken mid-cooldown (most icons dark) placed the far slots up to 2 px off. Say so instead of guessing.
+				bw.loose = r.placed < 6 && !r.borrowed; bw.borrowed = !!r.borrowed;
+				bw.step = 6;
+			}
+			render();
+		});
+	}
+	function abilityOptions(sel) {
+		const all = CR.ABILITIES.concat(CR.customAbilities());
+		const groups = [["magic", "Magic"], ["ranged", "Ranged"], ["melee", "Melee"], ["other", "Other"], ["custom", "Mine"]];
+		return [h("option", { value: "", selected: !sel }, T("- nothing, or an item -"))].concat(groups.map(([id, label]) => {
+			const list = all.filter((a) => a.style === id);
+			return list.length ? h("optgroup", { label: T(label) }, list.map((a) => h("option", { value: a.id, selected: a.id === sel }, abName(a)))) : null;
+		}));
+	}
+	function previewBar(d) {
+		if (!full) { return null; }
+		const w = Math.ceil((d.slots.length - 1) * d.pitch + d.size + 12), hh = d.size + 12, x0 = Math.round(d.x) - 6, y0 = Math.round(d.y) - 6;
+		const cv = h("canvas", { class: "pic wide", width: w * 2, height: hh * 2 });
+		const g = cv.getContext("2d");
+		g.imageSmoothingEnabled = false;
+		g.drawImage(full, x0, y0, w, hh, 0, 0, w * 2, hh * 2);
+		g.strokeStyle = "rgb(236,186,44)"; g.lineWidth = 1;
+		d.slots.forEach((_s, c) => { const r = CR.slotRect(d, c); g.strokeRect((r[0] - x0) * 2 - 0.5, (r[1] - y0) * 2 - 0.5, r[2] * 2 + 1, r[3] * 2 + 1); });
+		return h("div", { class: "scrollx" }, cv);
+	}
+	function slotPic(d, c) {
+		const s = d.slots[c];
+		if (full) {
+			const r = CR.slotRect(d, c), cv = h("canvas", { width: r[2], height: r[3] });
+			cv.getContext("2d").drawImage(full, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]);
+			return cv;
+		}
+		return s.pic ? h("img", { src: s.pic }) : h("span", {});
+	}
+	function draftEditor() {
+		const d = bw.draft, out = [];
+		const nudge = (label, fn, title) => btn(label, () => { fn(); d.slots.forEach((s) => { s.sure = true; }); render(); }, "mini", title);
+		out.push(h("div", { class: "row" }, h("span", { class: "dim" }, T("Name")), h("input", { class: "grow", value: d.name, onchange: (e) => { d.name = e.target.value.trim() || d.name; } })));
+		const pv = previewBar(d);
+		if (pv) {
+			out.push(pv, h("div", { class: "row" }, h("span", { class: "dim" }, T("Boxes off the icons? Move them:")),
+				nudge("◀", () => { d.x -= 1; }, T("left")), nudge("▶", () => { d.x += 1; }, T("right")), nudge("▲", () => { d.y -= 1; }, T("up")), nudge("▼", () => { d.y += 1; }, T("down")),
+				nudge(T("closer"), () => { d.pitch = Math.round((d.pitch - 0.1) * 1000) / 1000; }, T("slots closer together")), nudge(T("wider"), () => { d.pitch = Math.round((d.pitch + 0.1) * 1000) / 1000; }, T("slots further apart")),
+				nudge(T("smaller"), () => { d.size = Math.max(12, d.size - 1); }), nudge(T("bigger"), () => { d.size = Math.min(200, d.size + 1); }),
+				btn(T("Read the slots again"), () => {
+					if (!B.picture) { return; }
+					B.loadIcons().then(() => {
+						try { B.recognise(B.picture, d).forEach((r, c) => { if (r.sure) { d.slots[c].ab = r.ab; } d.slots[c].sure = r.sure || !!d.slots[c].ab; }); } catch (e) { /* the picture no longer fits this bar */ }
+						render();
+					});
+				}, "mini")));
+		} else { out.push(h("p", { class: "dim" }, T("Take a picture of the game to see the boxes on your bar."))); }
+		out.push(h("div", { class: "row" }, btn(T("Test on screen"), () => { if (!P.testBoxes(d.slots.map((_s, c) => CR.slotRect(d, c)), 4000)) { bw.msg = T("Cruor may not draw on the game yet (overlay permission)."); render(); } }, "", T("draws thin boxes on your real bar for 4 seconds")),
+			btn(T("Save this bar"), saveDraft, "go"), btn(T("Cancel"), () => { bw.draft = null; bw.step = full ? 1 : 0; bw.edit = -1; bw.msg = ""; render(); })));
+		out.push(h("p", { class: "dim" }, T("Set what is on each slot. Orange = Cruor was not sure. The key is only shown under the strip's tiles: type what YOUR key for that slot is.")));
+		out.push(h("p", { class: "dim" }, T("Special attacks: choose \"Weapon Special Attack\" or \"Essence of Finality\" on the slot of that ability itself. Leave weapons, necklaces and other items on \"nothing, or an item\".")));
+		const grid = h("div", { class: "slots" });
+		d.slots.forEach((s, c) => {
+			grid.append(h("span", { class: "n" }, String(c + 1)), slotPic(d, c),
+				h("span", { class: s.ab && s.sure === false ? "unsure" : (s.sure === false && !s.ab ? "" : "") },
+					h("select", { onchange: (e) => { s.ab = e.target.value || null; s.sure = true; } }, abilityOptions(s.ab))),
+				h("input", { maxlength: 6, placeholder: T("key"), value: s.key || "", oninput: (e) => { s.key = e.target.value; } }));
+		});
+		out.push(grid);
+		out.push(h("div", { class: "row" }, h("span", { class: "dim" }, T("An ability Cruor does not know yet?")),
+			h("input", { class: "grow", placeholder: T("its name"), value: bw.own, oninput: (e) => { bw.own = e.target.value; } }),
+			btn(T("Add"), () => { if (st.addCustom(bw.own)) { bw.own = ""; st.reparse(); render(); } }, "mini", T("it then appears in the lists under Mine"))));
+		return out;
+	}
+	function saveDraft() {
+		const d = bw.draft;
+		const bar = { name: d.name, x: d.x, y: d.y, size: d.size, pitch: d.pitch,
+			slots: d.slots.map((s, c) => ({ ab: s.ab || null, key: (s.key || "").trim(), pic: B.picture ? B.crop(B.picture, CR.slotRect(d, c)) : s.pic || null })) };
+		if (bw.edit >= 0 && bw.edit < st.data.bars.length) { st.data.bars[bw.edit] = bar; } else { st.data.bars.push(bar); }
+		st.save();
+		reader.setBars(st.readerBars());
+		P.clear();
+		bw.draft = null; bw.edit = -1; bw.step = full ? 1 : 0; bw.first = bw.last = null;
+		bw.msg = st.ok ? T("Saved. Add another bar the same way if your abilities sit on more than one.") : T("Your changes could not be saved (Alt1's storage is full or switched off).");
+		render();
+	}
+	function viewBars() {
+		const out = [h("h3", {}, T("Your action bars"))];
+		st.data.bars.forEach((b, i) => {
+			const n = b.slots.filter((s) => s.ab).length;
+			if (bw.draft) {
+				out.push(h("div", { class: "barcard" }, h("div", { class: "row" }, h("b", {}, b.name), h("span", { class: "dim grow" }, T("{0} slots, {1} abilities set", b.slots.length, n)))));
+				return;
+			}
+			out.push(h("div", { class: "barcard" }, h("div", { class: "row" }, h("b", {}, b.name), h("span", { class: "dim grow" }, T("{0} slots, {1} abilities set", b.slots.length, n)),
+				btn(T("Test on screen"), () => { if (!P.testBoxes(b.slots.map((_s, c) => CR.slotRect(b, c)), 4000, P.railBox())) { bw.msg = T("Cruor may not draw on the game yet (overlay permission)."); render(); } }, "mini"),
+				btn(T("Edit"), () => { bw.draft = JSON.parse(JSON.stringify({ name: b.name, x: b.x, y: b.y, size: b.size, pitch: b.pitch, count: b.slots.length, slots: b.slots })); bw.edit = i; bw.step = 6; bw.msg = ""; render(); }, "mini"),
+				btn(T("Delete"), () => { st.data.bars.splice(i, 1); st.save(); reader.setBars(st.readerBars()); P.clear(); render(); }, "mini")),
+			h("div", { class: "strip" }, b.slots.map((s) => (s.ab && CR.ability(s.ab) ? tileFor({ kind: "ab", ab: s.ab }, false, null) : h("span", { class: "tile endcap" }, "·"))))));
+		});
+		if (!st.data.bars.length) { out.push(h("p", { class: "dim" }, T("None yet. Cruor needs to know where your action bar is and what is on it. It takes four clicks."))); }
+		if (bw.msg) { out.push(h("p", { class: bw.step === 5 ? "dim" : "good" }, bw.msg)); }
+		if (bw.draft && bw.loose && bw.edit < 0) {
+			out.push(h("p", { class: "warn" }, T("Cruor could place only a few of these icons, so the boxes may be a pixel or two off: check them. A bar of abilities reads best in a picture taken while nothing is on cooldown.")));
+		}
+		if (bw.draft && bw.borrowed && bw.edit < 0) {
+			out.push(h("p", { class: "dim" }, T("Few abilities on this bar, so its icon size, spacing and left edge were copied from your first bar. Check the boxes with \"Test on screen\".")));
+		}
+		if (bw.draft) { out.push(h("h3", {}, bw.edit >= 0 ? T("Edit bar") : T("New bar")), ...draftEditor()); return out; }
+		out.push(h("h3", {}, T("Add a bar")));
+		out.push(h("div", { class: "row" }, btn(full ? T("Take a new picture") : T("Take a picture of my game"), takePicture, "go"),
+			h("span", { class: "dim" }, T("slots in the bar")), h("input", { type: "number", min: 2, max: 20, value: bw.count, onchange: (e) => { bw.count = Math.max(2, Math.min(20, Number(e.target.value) || 14)); } })));
+		if (!A.canPixel()) { out.push(h("p", { class: "warn" }, T("Cruor cannot look at the game here. Open it inside Alt1 and allow \"pixel\"."))); }
+		if (full && bw.step >= 1 && bw.step <= 4) {
+			const say = { 1: T("1 of 4. In the picture, click the FIRST slot of your action bar."), 2: T("2 of 4. Now click the MIDDLE of that first icon."),
+				3: T("3 of 4. In the picture, click the LAST slot of the same bar."), 4: T("4 of 4. Now click the MIDDLE of that last icon.") }[bw.step];
+			out.push(h("p", {}, h("b", {}, say)));
+			if (bw.step === 2 || bw.step === 4) { out.push(zoomView(), btn(T("Wrong spot: back to the picture"), () => { bw.step--; render(); }, "mini")); }
+			else { out.push(overview()); }
+		}
+		return out;
+	}
+
+	// ---- Look ---------------------------------------------------------------------------------------------------------------------------
+	function viewLook() {
+		const L = st.data.look;
+		const set = (k, v) => { L[k] = v; st.save(); P.clear(); render(); };
+		const sel = (k, opts) => h("select", { onchange: (e) => set(k, isNaN(Number(e.target.value)) || e.target.value === "" ? e.target.value : Number(e.target.value)) },
+			opts.map(([v, label]) => h("option", { value: v, selected: String(L[k]) === String(v) }, label)));
+		const num = (k, min, max) => h("input", { type: "number", min, max, value: L[k], onchange: (e) => { L[k] = Math.max(min, Math.min(max, Number(e.target.value) || 0)); e.target.value = L[k]; st.save(); P.clear(); } });
+		return [
+			h("h3", {}, T("Marks on the bar")),
+			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.marks !== false, onchange: (e) => set("marks", e.target.checked) }), T("frame the next ability on my bar")),
+				T("colours"), sel("palette", [["gold_his_press", T("Gold")], ["crimson_A_gold_pieces", T("Crimson, gold ticks")], ["crimson_B_one_hue", T("Crimson")]])),
+			h("h3", {}, T("The strip above the bar")),
+			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.rail !== false, onchange: (e) => set("rail", e.target.checked) }), T("show the strip")),
+				T("size"), sel("railScale", [[75, "75 %"], [100, "100 %"], [110, "110 %"], [125, "125 %"], [150, "150 %"]])),
+			h("div", { class: "row" }, T("move it right"), num("railDx", -3000, 3000), T("down"), num("railDy", -3000, 3000), T("pixels"),
+				btn(T("Show where"), () => { const rb = P.railBox(); if (!rb || !P.testBoxes([], 4000, rb)) { flash = ""; } }, "mini", T("draws the strip's outline on the game for 4 seconds"))),
+			h("p", { class: "dim" }, T("The strip sits above the left end of your top bar. If it covers something, move it.")),
+			h("h3", {}, T("If the marks land in the wrong place or size")),
+			h("div", { class: "row" }, T("Windows display scale"), sel("overlayScale", [[0, T("automatic")], [100, "100 %"], [125, "125 %"], [150, "150 %"], [175, "175 %"], [200, "200 %"]])),
+			h("p", { class: "dim" }, T("Leave on automatic unless \"Test on screen\" draws the boxes away from your icons.")),
+			h("h3", {}, T("Language")),
+			h("div", { class: "row" }, sel("lang", [["", T("automatic")], ["en", "English"], ["pt", "Português"]])),
+			h("h3", {}, T("Your data")),
+			h("div", { class: "row" },
+				btn(T("Copy everything to the Share box"), () => { ed.share = st.exportAll(); ed.msg = T("All your rotations, bars and settings are in the Share box as one text. Keep it somewhere safe."); tab = "rot"; render(); selectShare(); }, "mini"),
+				btn(T("Restore from the Share box"), () => {
+					let good = true;
+					try { st.importAll(ed.share); } catch (e) { good = false; }
+					if (good) { afterRestore(); ed.share = ""; }
+					ed.msg = good ? T("Restored.") : T("That text is not a Cruor backup.");
+					tab = "rot"; render();
+				}, "mini"),
+				btn(T("Bring the samples back"), () => { CR.loadSamples(true); render(); }, "mini")),
+		];
+	}
+
+	// ---- Help ---------------------------------------------------------------------------------------------------------------------------
+	function report() {
+		const now = CR.now(), rs = reader.status(now), a = window.alt1 || {}, pc = rs.pace;
+		const slotName = (sl) => (sl ? `${(st.data.bars[sl.bar] || {}).name || "bar " + (sl.bar + 1)} slot ${sl.col + 1}` : "-");
+		const lines = [`Cruor ${CR.VERSION}`, `alt1: ${A.has() ? a.version || "?" : "no"} linked=${A.linked()} pixel=${A.canPixel()} overlay=${A.canOverlay()} capture=${a.captureMethod || "?"} interval=${A.interval()} rsScaling=${a.rsScaling || "?"}`,
+			`window: ${A.size().w}x${A.size().h} devicePixelRatio=${window.devicePixelRatio} overlayScale=${st.data.look.overlayScale} strip=${st.data.look.railScale}% storage=${st.ok}`,
+			`bars: ${st.data.bars.map((b) => `${b.name} x=${b.x} y=${b.y} size=${b.size} step=${b.pitch} slots=${b.slots.length} set=${b.slots.filter((s) => s.ab).length}`).join(" | ") || "none"}`,
+			`reader: looks=${rs.reads} failed=${rs.fails} presses=${rs.sweeps} captures per look=${rs.captures} last=${JSON.stringify(reader.last)}`,
+			`pace: ${pc ? `${pc.rate.toFixed(1)} looks a second over the last ${pc.n} looks; a capture takes ${pc.capture.toFixed(0)} ms, a whole look ${pc.look.toFixed(0)} ms` : "not looking right now (press Follow, wait 10 s, then make the report)"}`,
+			`following: ${brain.following ? `${brain.combo.set} step ${brain.i}/${brain.steps.length}` : "no"}`,
+			"last presses seen (newest last):"];
+		const hist = brain.history || [];
+		reader.log.slice(-12).forEach((r) => {
+			const took = hist.find((x) => x.t === r.t);
+			lines.push(`  ${(now - r.t).toFixed(1)} s ago: ${r.slot ? "number on " + slotName(r.slot) : "no number"} (best +${r.gain} px${r.best && !r.slot ? " on " + slotName(r.best) : ""}, ${r.looks} look(s)${r.cut ? ", cut short by the next press" : ""})${took ? " -> taken as " + took.as : ""}`);
+		});
+		if (!reader.log.length) { lines.push("  none yet"); }
+		return lines.join("\n");
+	}
+	function viewHelp() {
+		return [
+			h("h3", {}, T("Three steps")),
+			h("p", {}, T("1. My bars: take a picture, click your bar's first and last icon, check what Cruor recognised, Save.")),
+			h("p", {}, T("2. Rotations: pick a sample, build one from the pictures, or paste one into the Share box.")),
+			h("p", {}, T("3. Play: choose the rotation and press Follow. The frame on your bar is the next press; its three pieces light one per game tick; the strip shows what comes after.")),
+			h("h3", {}, T("What you see")),
+			h("p", {}, T("A frame with three pieces on top = your next press, counting the ticks. A closed bright frame = press now. A long tab = the press after, a short tab = the one after that. An ember ring or dot = swap that first. A red chip = you pressed something the rotation did not have next.")),
+			h("h3", {}, T("What it needs")),
+			h("p", {}, T("The cooldown numbers shown on the action bar (game settings), the bar visible, and the game not minimised. Shrink this window when you play: only the top card stays.")),
+			h("h3", {}, T("What it does not do")),
+			h("p", {}, T("Cruor only looks at the game and draws on top of it. It cannot press keys or click, it does not choose abilities for you (it follows the text you gave it), and it sends nothing over the internet. Alt1 is not made or endorsed by Jagex: using it is your own choice.")),
+			h("p", { class: "dim" }, `${T("Ability pictures")}: ${CR.ICON_SET}. RuneScape and its images are © Jagex Ltd.`),
+			h("h3", {}, T("Something wrong?")),
+			h("p", {}, T("Press the button, copy the text and send it to whoever gave you Cruor.")),
+			h("div", { class: "row" }, btn(T("Make a report"), () => { const t = $("rep"); t.value = report(); t.focus(); t.select(); $("repmsg").textContent = ""; }),
+				btn(T("Copy it"), () => {
+					const t = $("rep");
+					if (!t.value) { t.value = report(); }
+					t.focus(); t.select();
+					let ok = false;
+					try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+					$("repmsg").textContent = ok ? T("Copied: paste it in a message.") : T("Could not copy by itself: click in the box, Ctrl+A, Ctrl+C.");
+				}, "mini"),
+				h("span", { id: "repmsg", class: "dim" })),
+			h("textarea", { id: "rep", readonly: true }),
+		];
+	}
+
+	// ---- start --------------------------------------------------------------------------------------------------------------------------
+	function start() {
+		st.load();
+		CR.loadSamples(false);
+		wire();
+		A.identify();
+		reader.setBars(st.readerBars());
+		tab = st.data.bars.length ? "play" : "bars";
+		render();
+		setInterval(() => { if (tab === "play") { const ul = document.querySelector("ul.status"); if (ul) { ul.replaceChildren(...statusItems().map(([ok, text]) => h("li", { class: ok ? "ok" : "no" }, text))); } } }, 1000);
+		window.addEventListener("beforeunload", () => { try { P.clear(); } catch (e) { /* closing */ } });
+	}
+	CR.ui = { render, follow, stop, report, state: { ed, bw }, setTab: (t) => { tab = t; render(); }, pick: (name, part) => { playSet = name; playPart = part | 0; } };
+	if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", start); } else { start(); }
+})();
