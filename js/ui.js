@@ -29,27 +29,43 @@
 
 	// ---- following ----------------------------------------------------------------------------------------------------------------------
 	const reader = new CR.Reader();
+	// predict mode (0.2.0): with no rotation followed, the same looks feed CR.Predictor (gold = best next ability, purple = the other choice)
+	const predictor = new CR.Predictor({ lang: () => lang() });
+	let predictBars = "";
+	const predictOn = () => st.data.look.predict !== false && st.data.bars.length > 0 && A.has();
 	let brain = null, loopT = null, tab = "play", playSet = null, playPart = 0, flash = "";
 	function wire() {
 		brain = new CR.Brain({ slotOf: CR.slotOf, lang });
 		reader.onSweep = (ts) => brain.onSweep(ts);
-		reader.onIdent = (ts, slot) => brain.onIdent(ts, slot ? st.abilityAt(slot.bar, slot.col) : null, !!slot);
-		CR.debug = { reader, brain };                        // for the Help tab's report (and for tests)
+		reader.onIdent = (ts, slot) => { const ab = slot ? st.abilityAt(slot.bar, slot.col) : null; brain.onIdent(ts, ab, !!slot); predictor.onIdent(ts, ab); };
+		CR.debug = { reader, brain, predictor };                        // for the Help tab's report (and for tests)
 	}
 	function loop() {
 		loopT = null;
 		// Keep looking until the last press has been named (the look for its number ends up to 0.9 s after the bar went dark): without
 		// this, the last press of a rotation that does not start over was never checked, and a wrong one counted as right.
-		if (!brain.following && !reader.pending) { P.setState(null); if (tab === "play") { render(); } return; }
+		const predicting = !brain.following && predictOn();
+		if (!brain.following && !reader.pending && !predicting) { P.setState(null); if (tab === "play") { render(); } return; }
 		const t0 = Date.now();
+		if (predicting) {
+			const key = JSON.stringify(st.readerBars()) + JSON.stringify(st.data.bars.map((b) => b.slots.map((x) => x.ab)));
+			if (key !== predictBars) { predictBars = key; reader.setBars(st.readerBars()); predictor.setBars(st.data.bars); }
+		}
 		reader.sample(CR.now());
 		if (brain.following) { brain.idle(reader.lastBusy); }
-		P.setState(brain.state());
+		P.setState(brain.following ? brain.state() : predictState());
 		// A look every `period` from start to start, not `period` after the look ended: a capture that waits for the game's next frame
 		// (Alt1's OpenGL capture) then no longer slows the pace twice. At least 15 ms stay free for the page itself.
 		const period = Math.max(110, Math.min(1000, A.interval()));
 		loopT = setTimeout(loop, Math.max(15, period - (Date.now() - t0)));
 	}
+	// the predictor's state with its title in the player's language
+	function predictState() {
+		const s = predictor.state(reader, CR.now());
+		return s ? Object.assign({}, s, { title: `${T("Predict")} · ${T(s.title)}` }) : null;
+	}
+	// start looking for predict when nothing else runs (it stops by itself when switched off or when a rotation is followed)
+	function startPredict() { if (!loopT && !brain.following && predictOn()) { predictBars = ""; loop(); } }
 	function follow() {
 		const combo = st.data.combos[playSet];
 		if (!combo) { return; }
@@ -59,11 +75,12 @@
 		reader.setBars(st.readerBars());
 		if (!brain.follow(combo, playPart)) { flash = T("This part has no presses in it."); render(); return; }
 		st.data.active = { set: playSet, part: playPart }; st.save();
+		predictBars = "";
 		flash = "";
 		if (!loopT) { loop(); }
 		render();
 	}
-	function stop() { brain.stop(); P.setState(null); P.clear(); render(); }
+	function stop() { brain.stop(); P.setState(null); P.clear(); render(); startPredict(); }
 	// the stored data was replaced as a whole (a backup restored): nothing on screen may keep pointing at the old data
 	function afterRestore() {
 		brain.stop(); P.setState(null); P.clear();
@@ -77,7 +94,8 @@
 	}
 	function idleTexts() {
 		P.idleTitle = T("standing by");
-		P.idleLine = !A.has() ? T("open this page inside Alt1") : (!st.data.bars.length ? T("mark your action bar (My bars)") : T("no rotation running"));
+		P.idleLine = !A.has() ? T("open this page inside Alt1") : (!st.data.bars.length ? T("mark your action bar (My bars)")
+			: (st.data.look.predict !== false ? T("predict: waiting for a fight") : T("no rotation running")));
 	}
 
 	// ---- tabs ---------------------------------------------------------------------------------------------------------------------------
@@ -92,7 +110,7 @@
 		v.scrollTop = keep;
 		$("foot").textContent = st.ok ? `Cruor ${CR.VERSION} · ${T("reads the screen and draws on it; presses nothing")}` : T("Your changes could not be saved (Alt1's storage is full or switched off).");
 		$("foot").className = st.ok ? "" : "bad";
-		if (!brain.following) { P.setState(null); }
+		if (!brain.following && !loopT) { P.setState(null); }
 	}
 
 	// ---- Play ---------------------------------------------------------------------------------------------------------------------------
@@ -148,7 +166,12 @@
 		}
 		out.push(h("h3", {}, T("Check")), h("ul", { class: "status" }, statusItems().map(([ok, text]) => h("li", { class: ok ? "ok" : "no" }, text))));
 		const L = st.data.look;
-		out.push(h("h3", {}, T("When it runs")),
+		out.push(h("h3", {}, T("Predict")),
+			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.predict !== false,
+				onchange: (e) => { L.predict = e.target.checked; st.save(); if (L.predict) { startPredict(); } else if (!brain.following) { P.setState(null); P.clear(); } render(); } }),
+				T("with no rotation followed, frame my best next ability"))),
+			h("p", { class: "dim" }, T("Gold = the best ability ready now on your bar; purple = the other choice when the gold one is an ultimate. A rotation you follow always comes first.")),
+			h("h3", {}, T("When it runs")),
 			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.loop !== false, onchange: (e) => { L.loop = e.target.checked; st.save(); brain.loop = L.loop; } }),
 				T("start over when the rotation ends"))),
 			h("div", { class: "row" }, T("back to step 1 after"), h("input", { type: "number", min: 0, max: 600, value: L.idleRestart,
@@ -597,6 +620,7 @@
 		reader.setBars(st.readerBars());
 		tab = st.data.bars.length ? "play" : "bars";
 		render();
+		startPredict();
 		setInterval(() => { if (tab === "play") { const ul = document.querySelector("ul.status"); if (ul) { ul.replaceChildren(...statusItems().map(([ok, text]) => h("li", { class: ok ? "ok" : "no" }, text))); } } }, 1000);
 		window.addEventListener("beforeunload", () => { try { P.clear(); } catch (e) { /* closing */ } });
 	}

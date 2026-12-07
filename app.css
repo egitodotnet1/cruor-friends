@@ -34,6 +34,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 #then { margin-top: 4px; min-height: 15px; color: rgb(150,138,116); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #then b { color: rgb(200,190,168); font-weight: 600; }
 .swap { color: rgb(255,140,40); font-weight: 700; margin-right: 4px; }
+#then .or { color: rgb(176,112,255); font-weight: 700; margin-right: 6px; }
 .idle #nx { color: rgb(140,124,98); font-size: 13px; font-weight: 600; }
 .idle #title { color: rgb(140,124,98); }
 

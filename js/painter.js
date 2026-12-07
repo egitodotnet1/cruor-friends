@@ -53,7 +53,7 @@
 		panel(active ? s : null, ticks);
 		if (!CR.A.canOverlay()) { return; }
 		const L = look();
-		const key = active ? JSON.stringify([s.idx, s.n, ticks, s.steps.map((x) => [x.name, x.rect, x.gear]), (s.swaps || []).map((w) => [w.name, w.rect]),
+		const key = active ? JSON.stringify([s.idx, s.n, ticks, s.alt && s.alt.rect, s.steps.map((x) => [x.name, x.rect, x.gear]), (s.swaps || []).map((w) => [w.name, w.rect]),
 			L.marks, L.palette, K()]) : "idle";
 		if (key === lastKey && Date.now() - lastDrawAt < 1200) { drawRail(); return; }   // nothing new on the bar (the shapes live 2 s)
 		lastKey = key; lastDrawAt = Date.now();
@@ -87,11 +87,11 @@
 		const nowT = ticks === 0, nx = s.steps[0];
 		$("card").className = "";
 		$("title").textContent = s.title || s.plan || "rotation";
-		$("prog").textContent = `${s.idx}/${s.n}`;
+		$("prog").textContent = s.mode === "predict" ? "" : `${s.idx}/${s.n}`;
 		$("fill").style.width = `${Math.round(100 * Math.min(1, s.idx / Math.max(1, s.n)))}%`;
 		$("nx").innerHTML = swapTag(nx.gear) + esc(nx.name);
 		setSegs(nowT ? 3 : Math.max(0, Math.min(3, 3 - ticks)), nowT);
-		$("then").innerHTML = s.steps.slice(1, 3).map((x) => swapTag(x.gear) + `<b>${esc(x.name)}</b>`).join(" &rsaquo; ");
+		$("then").innerHTML = (s.alt ? `<span class="or">&#9670; ${esc(s.alt.name)}</span> ` : "") + s.steps.slice(1, 3).map((x) => swapTag(x.gear) + `<b>${esc(x.name)}</b>`).join(" &rsaquo; ");
 	}
 
 	// ---------- the overlay pictures: solid rectangles only (cached per mark) ----------
@@ -162,6 +162,7 @@
 		const same = (r) => r && nx.rect && r[0] === nx.rect[0] && r[1] === nx.rect[1];
 		if (steps[2] && steps[2].rect) { putMark(steps[2].rect, same(steps[2].rect) ? "again_2" : "then_2", pal); }   // press 3
 		if (steps[1] && steps[1].rect) { putMark(steps[1].rect, same(steps[1].rect) ? "again_1" : "then_1", pal); }   // press 2
+		if (s.alt && s.alt.rect && !same(s.alt.rect)) { putMark(s.alt.rect, "alt", pal); }                          // predict: the purple choice
 		for (const w of (s.swaps || [])) { if (w.rect) { putMark(w.rect, "swap", pal); } }                           // swap this first: an ember ring
 		if (!nx.rect) { return; }
 		putMark(nx.rect, ticks === 0 ? "closed" : `next_lit${Math.max(0, Math.min(2, 3 - ticks))}`, pal);
