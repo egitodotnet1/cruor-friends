@@ -590,6 +590,16 @@ CR.ABILITIES = [
   ]
  },
  {
+  "id": "barricade",
+  "en": "Barricade",
+  "style": "other",
+  "k": null,
+  "icon": null,
+  "a": [
+   "barricade"
+  ]
+ },
+ {
   "id": "debilitate",
   "en": "Debilitate",
   "style": "other",
@@ -597,6 +607,26 @@ CR.ABILITIES = [
   "icon": null,
   "a": [
    "debilitate"
+  ]
+ },
+ {
+  "id": "devotion",
+  "en": "Devotion",
+  "style": "other",
+  "k": null,
+  "icon": null,
+  "a": [
+   "devotion"
+  ]
+ },
+ {
+  "id": "disruption_shield",
+  "en": "Disruption Shield",
+  "style": "other",
+  "k": null,
+  "icon": null,
+  "a": [
+   "disruptionshield"
   ]
  },
  {
@@ -610,6 +640,16 @@ CR.ABILITIES = [
   ]
  },
  {
+  "id": "eat_food",
+  "en": "Eat Food",
+  "style": "other",
+  "k": null,
+  "icon": null,
+  "a": [
+   "eatfood"
+  ]
+ },
+ {
   "id": "freedom",
   "en": "Freedom",
   "style": "other",
@@ -617,6 +657,16 @@ CR.ABILITIES = [
   "icon": null,
   "a": [
    "freedom"
+  ]
+ },
+ {
+  "id": "immortality",
+  "en": "Immortality",
+  "style": "other",
+  "k": null,
+  "icon": null,
+  "a": [
+   "immortality"
   ]
  },
  {
@@ -667,6 +717,16 @@ CR.ABILITIES = [
   "icon": null,
   "a": [
    "reflect"
+  ]
+ },
+ {
+  "id": "vital_drain",
+  "en": "Vital Drain",
+  "style": "other",
+  "k": null,
+  "icon": null,
+  "a": [
+   "vitaldrain"
   ]
  },
  {

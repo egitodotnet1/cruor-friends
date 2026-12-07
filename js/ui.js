@@ -30,17 +30,83 @@
 	// ---- following ----------------------------------------------------------------------------------------------------------------------
 	const reader = new CR.Reader();
 	// predict mode (0.2.0): with no rotation followed, the same looks feed CR.Predictor (gold = best next ability, purple = the other choice)
-	const predictor = new CR.Predictor({ lang: () => lang() });
+	const predictor = new CR.Predictor({ lang: () => lang(), onDecision: (rec) => logDecision(rec), onFile: (bi, c, style, id) => fileSlot(bi, c, id) });
 	const adren = new CR.Adren();                                // 0.2.1: the adrenaline bar, found near the marked bars
-	let adrT = -1e9, adrV = null;
+	const life = new CR.Life();                                  // 0.3.0: the life bar (the blue rings), found the same way
+	let adrT = -1e9, adrV = null, lifeV = null;
 	let predictBars = "";
+	// 0.3.0: the action bar as the screen shows it. hud = what hud.js found; liveBars = the bars predict reads when the marked ones do not
+	// match the screen (another account's interface, a moved bar); hudMsg = what the panel says about it.
+	let hud = null, hudT = -1e9, liveBars = null, hudMsg = "";
+	const barsNow = () => liveBars || st.data.bars;
+	const readerBarsOf = (bars) => bars.map((b) => ({ x: b.x, y: b.y, size: b.size, pitch: b.pitch, count: b.slots.length, watch: b.slots.map((x) => (!x.ab ? 0 : (x.ab === "wspec" || x.ab === "eof" ? 2 : 1))) }));
+	// the abilities on one bar of a whole-window picture, by CRUOR's icon reader (icons.js); a slot not recognised stays empty
+	function recogniseBar(b, img) {
+		if (!CR.icons || !CR.icons.has()) { return null; }
+		const px = (x, y) => { if (x < 0 || y < 0 || x >= img.width || y >= img.height) { return null; } const i = (y * img.width + x) * 4; return [img.data[i], img.data[i + 1], img.data[i + 2]]; };
+		return b.slots.map((_x, c) => { const r = CR.slotRect(b, c); return CR.icons.matchSlot(px, r[0], r[1], r[2]).id; });
+	}
+	// = CRUOR's auto slot map: what the icon reader settled per slot, kept in this app's own storage (the marked bars are never changed)
+	const AUTO_KEY = "cruor.friends.auto";
+	const barKey = (b) => `${Math.round(b.x)},${Math.round(b.y)},${b.size}`;
+	function autoMap() { try { const a = JSON.parse(localStorage.getItem(AUTO_KEY) || "{}"); return a && typeof a === "object" && !Array.isArray(a) ? a : {}; } catch (e) { return {}; } }
+	function fileSlot(bi, c, id) {
+		const b = barsNow()[bi];
+		if (!b) { return; }
+		const a = autoMap(), k = barKey(b);
+		a[k] = a[k] || {};
+		for (const col of Object.keys(a[k])) { if (a[k][col] === id) { delete a[k][col]; } }
+		a[k][c] = id;
+		try { localStorage.setItem(AUTO_KEY, JSON.stringify(a)); } catch (e) { /* storage full: kept for this session only */ }
+	}
+	// the bars predict reads: the marked (or found) ones, with what the icon reader settled laid over them (where it settled a slot, that wins)
+	function withAuto(bars) {
+		const a = autoMap();
+		return bars.map((b) => { const m = a[barKey(b)] || {}; return Object.assign({}, b, { slots: b.slots.map((x, c) => (m[c] ? Object.assign({}, x, { ab: m[c] }) : x)) }); });
+	}
+	// is the action bar where the marked bars say? At predict's start and every 10 s: one picture of the whole game window
+	function checkHud(now) {
+		if (now - hudT < 10) { return; }
+		hudT = now;
+		const sz = A.size();
+		const img = sz.w ? A.capture(0, 0, sz.w, sz.h) : null;
+		if (!img) { return; }
+		const px = (x, y) => { const i = (y * img.width + x) * 4; return [img.data[i], img.data[i + 1], img.data[i + 2]]; };
+		const ks = Array.from(new Set([st.data.bars.length ? st.data.bars[0].size / 34 : 1, 1]));
+		hud = CR.findHud(px, img.width, img.height, ks);
+		if (!hud) { hudMsg = liveBars ? "found" : "none"; return; }
+		if (CR.hudMatches(st.data.bars, hud)) { if (liveBars) { liveBars = null; predictBars = ""; } hudMsg = ""; return; }
+		if (liveBars && liveBars[0].x === hud.main.x && liveBars[0].y === hud.main.y) { hudMsg = "found"; return; }
+		const bars = [hud.main].concat(hud.upper);
+		liveBars = bars;
+		bars.forEach((b) => { const abs = recogniseBar(b, img) || []; b.slots.forEach((x, c) => { x.ab = abs[c] || null; }); });
+		hudMsg = "found"; predictBars = "";
+	}
+	// CRUOR's decision log (logs/predict_decisions_YYYYMMDD.jsonl): one line per gold change, kept in this app's own storage
+	const DEC_KEY = "cruor.friends.decisions", DEC_MAX = 2000;
+	let decLines = null;
+	function decisions() {
+		if (!decLines) { try { decLines = JSON.parse(localStorage.getItem(DEC_KEY) || "[]"); if (!Array.isArray(decLines)) { decLines = []; } } catch (e) { decLines = []; } }
+		return decLines;
+	}
+	function logDecision(rec) {
+		const d = decisions();
+		d.push(JSON.stringify(rec));
+		while (d.length > DEC_MAX) { d.shift(); }
+		try { localStorage.setItem(DEC_KEY, JSON.stringify(d)); } catch (e) { /* storage full: the log is kept in memory only */ }
+	}
 	const predictOn = () => st.data.look.predict !== false && st.data.bars.length > 0 && A.has();
 	let brain = null, loopT = null, tab = "play", playSet = null, playPart = 0, flash = "";
 	function wire() {
 		brain = new CR.Brain({ slotOf: CR.slotOf, lang });
-		reader.onSweep = (ts) => brain.onSweep(ts);
-		reader.onIdent = (ts, slot) => { const ab = slot ? st.abilityAt(slot.bar, slot.col) : null; brain.onIdent(ts, ab, !!slot); predictor.onIdent(ts, ab); };
-		CR.debug = { reader, brain, predictor };                        // for the Help tab's report (and for tests)
+		reader.onSweep = (ts) => { brain.onSweep(ts); predictor.onSweep(ts); };
+		reader.onIdent = (ts, slot) => {
+			const ab = slot ? st.abilityAt(slot.bar, slot.col) : null;
+			brain.onIdent(ts, ab, !!slot);
+			const pb = slot && !brain.following ? predictor.slots.find((x) => x.bar === slot.bar && x.col === slot.col) : null;
+			predictor.onIdent(ts, pb ? pb.ab : ab);                            // predict: what sits on that slot now (the bar may have flipped)
+		};
+		CR.debug = { reader, brain, predictor, life, adren, hud: () => ({ hud, liveBars, hudMsg }), decisions };                        // for the Help tab's report (and for tests)
 	}
 	function loop() {
 		loopT = null;
@@ -50,8 +116,9 @@
 		if (!brain.following && !reader.pending && !predicting) { P.setState(null); if (tab === "play") { render(); } return; }
 		const t0 = Date.now();
 		if (predicting) {
-			const key = JSON.stringify(st.readerBars()) + JSON.stringify(st.data.bars.map((b) => b.slots.map((x) => x.ab)));
-			if (key !== predictBars) { predictBars = key; reader.setBars(st.readerBars()); predictor.setBars(st.data.bars); adren.reset(); adrV = null; }
+			checkHud(CR.now());
+			const bars = withAuto(barsNow()), key = JSON.stringify(readerBarsOf(bars)) + JSON.stringify(bars.map((b) => b.slots.map((x) => x.ab)));
+			if (key !== predictBars) { predictBars = key; reader.setBars(readerBarsOf(bars)); predictor.setBars(bars); adren.reset(); life.reset(); adrV = null; lifeV = null; }
 		}
 		reader.sample(CR.now());
 		if (brain.following) { brain.idle(reader.lastBusy); }
@@ -64,13 +131,18 @@
 	// the predictor's state with its title in the player's language
 	function predictState() {
 		const now = CR.now();
-		if (now - adrT >= 0.3) { adrT = now; adrV = adren.read(st.data.bars, now); }   // a small extra capture, about 3 a second
-		const s = predictor.state(reader, now, adrV);
+		if (now - adrT >= 0.3) {                                      // two small extra captures, about 3 a second
+			adrT = now;
+			adrV = adren.read(barsNow(), now); lifeV = life.read(barsNow(), now);
+			predictor.noteAdr(adrV, now); predictor.noteLife(lifeV, now);
+		}
+		const s = predictor.state(reader, now, adrV, lifeV);
 		const ad = adrV == null ? T("adrenaline not found") : (adrV > 100 ? T("adrenaline 100+%") : T("adrenaline {0}%", Math.round(adrV)));
+		if (!s) { idleTexts(); }
 		return s ? Object.assign({}, s, { title: `${T("Predict")} · ${T(s.title)} · ${ad}` }) : null;
 	}
 	// start looking for predict when nothing else runs (it stops by itself when switched off or when a rotation is followed)
-	function startPredict() { if (!loopT && !brain.following && predictOn()) { predictBars = ""; loop(); } }
+	function startPredict() { if (!loopT && !brain.following && predictOn()) { predictBars = ""; hudT = -1e9; loop(); } }
 	function follow() {
 		const combo = st.data.combos[playSet];
 		if (!combo) { return; }
@@ -88,13 +160,13 @@
 	// Alt1's own Alt+1 (the alt1pressed event): only with the mouse over a marked bar, so other apps keep their Alt+1 everywhere else
 	function onAlt1(e) {
 		const m = e && (e.mouseRs || (typeof e.x === "number" ? { x: e.x, y: e.y } : null));
-		const b = m ? CR.barAt(m.x, m.y) : null;
+		const b = m ? CR.barAt(m.x, m.y) || CR.barAt(m.x, m.y, liveBars) : null;
 		if (!b) { return false; }
 		const L = st.data.look;
 		L.predict = L.predict === false;
 		st.save();
 		if (L.predict) { startPredict(); } else if (!brain.following) { P.setState(null); P.clear(); }
-		P.toast(L.predict ? T("Predict ON") : T("Predict OFF"), CR.slotRect(b, 0));
+		P.toast(L.predict ? T("Predict ON") : T("Predict OFF"), L.predict);
 		render();
 		return true;
 	}
@@ -113,7 +185,9 @@
 	function idleTexts() {
 		P.idleTitle = T("standing by");
 		P.idleLine = !A.has() ? T("open this page inside Alt1") : (!st.data.bars.length ? T("mark your action bar (My bars)")
-			: (st.data.look.predict !== false ? T("predict: waiting for a fight") : T("no rotation running")));
+			: (st.data.look.predict === false ? T("no rotation running")
+				: (hudMsg === "none" ? T("predict: cannot find your action bar on screen (is it hidden or covered?)")
+					: (hudMsg === "found" ? T("predict: your marked bars are not where the action bar is; reading the one found on screen") : T("predict: waiting for a fight")))));
 	}
 
 	// ---- tabs ---------------------------------------------------------------------------------------------------------------------------
@@ -143,6 +217,10 @@
 		if (!st.ok) { out.push([false, T("Your changes could not be saved (Alt1's storage is full or switched off).")]); }
 		const nAb = bars.reduce((n, b) => n + b.slots.filter((s) => s.ab).length, 0);
 		out.push([bars.length > 0, bars.length ? T("{0} bar(s) marked, {1} abilities set", bars.length, nAb) : T("No bar marked yet: go to My bars")]);
+		if (!brain.following && st.data.look.predict !== false && predictor.slots.length) {
+			const u = predictor.unknown(reader);
+			if (u && u.n) { out.push([false, T("{0} of {1} slots on your bar are not known: take its picture again out of combat (My bars)", u.n, u.of)]); }
+		}
 		if (brain.following) {
 			const rs = reader.status(CR.now());
 			const seen = rs.age != null && rs.age < 1.5;
@@ -599,6 +677,12 @@
 			lines.push(`  ${(now - r.t).toFixed(1)} s ago: ${r.slot ? "number on " + slotName(r.slot) : "no number"} (best +${r.gain} px${r.best && !r.slot ? " on " + slotName(r.best) : ""}, ${r.looks} look(s)${r.cut ? ", cut short by the next press" : ""})${took ? " -> taken as " + took.as : ""}`);
 		});
 		if (!reader.log.length) { lines.push("  none yet"); }
+		const hd = hud ? `life bar at x=${hud.life.xl} y=${hud.life.y}; action bar at x=${hud.main.x} y=${hud.main.y} size=${hud.main.size}` : "not found";
+		lines.push(`predict: ${st.data.look.predict === false ? "off" : "on"}; screen: ${hd}; reading ${liveBars ? "the bars found on screen" : "the marked bars"}; adrenaline ${adrV == null ? "?" : adrV} %, life ${lifeV == null ? "?" : lifeV} %; style ${predictor.style || "?"} (${predictor.flips} flips)`);
+		// the decision log, in CRUOR's own shape (logs/predict_decisions_YYYYMMDD.jsonl): one JSON line per gold change, oldest first
+		const dl = decisions();
+		lines.push(`predict decisions (JSONL, ${dl.length} lines, oldest first):`);
+		for (const x of dl) { lines.push(x); }
 		return lines.join("\n");
 	}
 	function viewHelp() {

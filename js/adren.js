@@ -1,5 +1,5 @@
 "use strict";
-// adren.js - reads the adrenaline bar (0.2.1), the idea of CRUOR's exact reader: count the gold pixels along the bar's fill.
+// adren.js - reads the adrenaline bar (0.2.1) and the life bar (0.3.0, CR.Life, the same way with red), the idea of CRUOR's exact reader: count the gold pixels along the bar's fill.
 // MEASURED on his recording (the bar's own text beside it, 10 frames): the track is 101 gold pixels long at his 34 px icons and one
 // pixel is one percent (22.5 % = 22 px, 77.5 % = 78 px, 99.5 % = 100 px); 100 to 110 % all fill it, so a full bar reads "100+" (110).
 // Finding it (its place is not fixed in Alt1): around the marked action bars, a row with a light frame pixel at each end, only gold or
@@ -10,49 +10,84 @@
 	const CR = (window.CR = window.CR || {});
 	const FULL_PX = 101;                                        // gold pixels of a full bar at 34 px icons
 	const isGold = (r, g, b) => r > 170 && g > 110 && b < 90;
+	// CRUOR's life reader (CRUOR's life reader) takes r > 140, g < 70, b < 70. On the other account's interface (12-07 screenshot) the bar's
+	// top rows are a lighter red (244, 122, 90): "much redder than green and blue" takes both and never the gold adrenaline (241, 191, 44).
+	const isRed = (r, g, b) => r > 140 && r - g >= 70 && r - b >= 80;
 	const isFrame = (r, g, b) => { const m = Math.max(r, g, b), n = Math.min(r, g, b); return m >= 75 && m <= 140 && m - n <= 30; };
 	const isDark = (r, g, b) => Math.max(r, g, b) < 70;
-	// px(x, y) -> [r, g, b] over a w x h picture; len = the fill's length in pixels (101 at 34 px icons). Returns { y, xl } (the light
-	// frame pixel at the bar's left end) or null. A full bar has no light right end (it glows), so only the left end is used.
-	function findTrack(px, w, h, len) {
-		let best = null, bestGold = 0;
+	// The two bars this file reads. off = where the fill starts after the light frame pixel, first = the first pixel that must be filled
+	// (life's first column is a darker red), len = the fill's length at 34 px icons.
+	//   adrenaline: gold, from frame + 2, 101 px, value = gold pixels (one a percent; a full bar = 110, the overcap);
+	//   life (0.3.0): red, from frame + 3, 100 px, value = the last red pixel's place, as CRUOR's read_hp (life points 0-100 %).
+	const KINDS = {
+		adren: { fill: isGold, off: 2, first: 2, len: 101, value: (n, last, len) => (n >= len ? 110 : Math.min(100, Math.round((n * FULL_PX / len) * 10) / 10)) },
+		life: { fill: isRed, off: 3, first: 4, len: 100, mid: true, value: (n, last, len) => Math.max(0, Math.min(100, Math.round(((last + 1) * 100 / len) * 10) / 10)) },
+	};
+	// px(x, y) -> [r, g, b] over a w x h picture. Returns { y, xl, len } (xl = the light frame pixel at the bar's left end) or null.
+	// A full bar has no light right end (it glows), so only the left end is used.
+	function findTrack(px, w, h, len, kind) {
+		const K = KINDS[kind || "adren"];
+		let best = null, bestN = 0;
+		const rows = [];
 		for (let y = 0; y < h; y++) {
-			for (let xl = 0; xl + 2 + len <= w; xl++) {
+			for (let xl = 0; xl + K.off + len <= w; xl++) {
 				const f = px(xl, y);
 				if (!isFrame(f[0], f[1], f[2])) { continue; }
-				const g0 = px(xl + 2, y);
-				if (!isGold(g0[0], g0[1], g0[2])) { continue; }
-				let gold = 0, end = 0, other = 0;
+				const g0 = px(xl + K.first, y);
+				if (!K.fill(g0[0], g0[1], g0[2])) { continue; }
+				let n = 0, end = 0, other = 0;
 				for (let i = 0; i < len; i++) {
-					const p = px(xl + 2 + i, y);
-					if (isGold(p[0], p[1], p[2])) { if (end) { other++; } else { gold++; } } else if (isDark(p[0], p[1], p[2])) { end = 1; } else { other++; }
+					const p = px(xl + K.off + i, y);
+					if (K.fill(p[0], p[1], p[2])) { if (end) { other++; } else { n++; } } else if (isDark(p[0], p[1], p[2])) { end = 1; } else if (!end && i < K.first - K.off + 1) { n++; } else { other++; }
 				}
-				if (gold >= 3 && other <= 3 && gold > bestGold) { best = { y, xl, len }; bestGold = gold; }
+				if (n >= 3 && other <= 3 && n > bestN) { best = { y, xl, len: measure(px, w, y, xl, len, K) }; bestN = n; }
+				if (n >= 3 && other <= 3) { rows.push([y, xl, n]); }
 			}
+		}
+		// life: the middle of the rows that read as fully as the best one (its top rows are lighter, its bottom ones darker), the row
+		// CRUOR reads (625 on his client = 120 on the recording), and the anchor hud.js measures the action bar from
+		if (best && K.mid) {
+			const ys = rows.filter((r) => r[1] === best.xl && r[2] >= bestN - 1).map((r) => r[0]);
+			best.y = Math.round((Math.min(...ys) + Math.max(...ys)) / 2);
 		}
 		return best;
 	}
+	// 0.3.0 (the tester's Felca frames: 33 px icons scaled the track to 98 px, the real one is 101, every read ~3 % high): the track's own
+	// length. Its right end = the first light frame pixel after the dark part of the track (101 px on both of his interfaces). A full bar
+	// has no light right end (it glows): then the fill's own run is the length. Either must be within -10 % / +12 % of the scaled guess.
+	function measure(px, w, y, xl, len, K) {
+		let x = xl + K.off, run = 0;
+		while (x < w && K.fill(...px(x, y))) { x++; run++; }
+		let dark = 0;
+		for (; x < w && x <= xl + K.off + Math.ceil(len * 1.12) + 1; x++) {
+			const p = px(x, y);
+			if (isFrame(p[0], p[1], p[2]) && dark) { const L = x - xl - K.off - 1; return L >= 0.9 * len && L <= 1.12 * len ? L : len; }
+			dark = Math.max(p[0], p[1], p[2]) < 120 ? 1 : 0;
+		}
+		return run >= 0.9 * len && run <= 1.12 * len ? run : len;
+	}
 	// the reading on a found track: percent, or null when its left end is gone (the bar moved or is covered)
-	function readTrack(px, t) {
+	function readTrack(px, t, kind) {
+		const K = KINDS[kind || "adren"];
 		const a = px(t.xl, t.y);
 		if (!isFrame(a[0], a[1], a[2])) { return null; }
-		let n = 0;
-		for (let i = 0; i < t.len; i++) { const p = px(t.xl + 2 + i, t.y); if (isGold(p[0], p[1], p[2])) { n++; } }
-		if (n >= t.len) { return 110; }                         // full: 100-110 %, the overcap cannot be told apart from the fill
-		return Math.min(100, Math.round((n * FULL_PX / t.len) * 10) / 10);
+		let n = 0, last = -1;
+		for (let i = 0; i < t.len; i++) { const p = px(t.xl + K.off + i, t.y); if (K.fill(p[0], p[1], p[2])) { n++; last = i; } }
+		return K.value(n, last, t.len);
 	}
-	CR.adrenCore = { findTrack, readTrack };
+	CR.adrenCore = { findTrack, readTrack, KINDS };
 
 	// the live reader: one small capture of the bar's row a read (a bigger one only while looking for it)
-	CR.Adren = class {
-		constructor() { this.track = null; this.lastFind = -1e9; this.value = null; this.t = -1e9; }
+	class BarReader {
+		constructor(kind) { this.kind = kind; this.track = null; this.lastFind = -1e9; this.value = null; this.t = -1e9; }
 		reset() { this.track = null; this.lastFind = -1e9; this.value = null; }
 		// bars as stored; now in seconds. Returns the percent or null (unknown).
 		read(bars, now) {
+			const K = KINDS[this.kind];
 			if (!bars || !bars.length || !CR.A.canPixel()) { this.value = null; return null; }
 			if (this.track) {
-				const t = this.track, w = t.len + 2, raw = CR.A.regionRaw(t.xl, t.y, w, 1);
-				const v = raw ? readTrack((x) => { const i = (x - t.xl) * 4; return [raw.charCodeAt(i + 2), raw.charCodeAt(i + 1), raw.charCodeAt(i)]; }, t) : null;
+				const t = this.track, w = t.len + K.off, raw = CR.A.regionRaw(t.xl, t.y, w, 1);
+				const v = raw ? readTrack((x) => { const i = (x - t.xl) * 4; return [raw.charCodeAt(i + 2), raw.charCodeAt(i + 1), raw.charCodeAt(i)]; }, t, this.kind) : null;
 				if (v != null) { this.value = v; this.t = now; return v; }
 				this.track = null;
 			}
@@ -68,11 +103,13 @@
 			const raw = CR.A.regionRaw(x0, y0, w, h);
 			if (!raw) { this.value = null; return null; }
 			const px = (x, y) => { const i = (y * w + x) * 4; return [raw.charCodeAt(i + 2), raw.charCodeAt(i + 1), raw.charCodeAt(i)]; };
-			const f = findTrack(px, w, h, Math.round(FULL_PX * k));
+			const f = findTrack(px, w, h, Math.round(K.len * k), this.kind);
 			if (!f) { this.value = null; return null; }
 			this.track = { y: f.y + y0, xl: f.xl + x0, len: f.len };
-			this.value = readTrack(px, f); this.t = now;
+			this.value = readTrack(px, f, this.kind); this.t = now;
 			return this.value;
 		}
-	};
+	}
+	CR.Adren = class extends BarReader { constructor() { super("adren"); } };
+	CR.Life = class extends BarReader { constructor() { super("life"); } };
 })();

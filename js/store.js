@@ -188,8 +188,8 @@
 		return fam;
 	};
 	// the marked bar under a point of the game window (a few pixels of slack round the icons), or null
-	CR.barAt = function (x, y) {
-		for (const b of store.data.bars) {
+	CR.barAt = function (x, y, list) {
+		for (const b of list || store.data.bars) {
 			const pad = 4, x1 = b.x + (b.slots.length - 1) * b.pitch + b.size;
 			if (x >= b.x - pad && x <= x1 + pad && y >= b.y - pad && y <= b.y + b.size + pad) { return b; }
 		}

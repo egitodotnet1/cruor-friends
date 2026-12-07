@@ -7,7 +7,9 @@
 //   - ready = the slot's icon is lit (at least LIT of its own brightest look) and shows no new countdown number;
 //   - adrenaline = read from the bar by adren.js (0.2.1); when the bar is not found, the old estimate: the game greys an ability the
 //     bar cannot pay, so a lit spender proves the bar holds its cost (the largest cost a lit slot proves; a lit ultimate = a full bar);
-//   - style = the combat style with the most lit abilities on the marked bars.
+//   - style = CRUOR's tick clock's bar style: each slot of the style bar votes by its icon's colour (0.3.0); on the look the bar flips to another
+//     preset the held gold is dropped and the slots take that preset's abilities (recognised from the bundled pictures, then kept);
+//   - 0.3.0 also: the server tick grid, channels, the unpaid spender, the life bar's blue rings and the decision log (CRUOR's own rules).
 (function () {
 	const CR = (window.CR = window.CR || {});
 	const FULL = 94, BASIC_GAIN = 9.0, LIGHT_BUFFER = 2, GCD = 1.8;
@@ -153,22 +155,117 @@
 	}
 	CR.predictCore = { PRIORITY, ULTS, FULL, pick, options, choose, rule7, idOf };
 
-	// ---- the live part: the reader's looks -> a state for the painter --------------------------------------------------------------------
-	const LIT = 0.82, FLOOR = 18, COMBAT_S = 6.0, HOLD_S = 2.0, PRESS_HOLD_S = 2.5, DECAY = 0.9995;
+	// outside a browser (Node test harnesses that load only this file): the icon reader comes with it. In Alt1 index.html loads both first.
+	if (!CR.icons && typeof module === "object" && typeof require === "function") { try { require("./iconart.js"); require("./icons.js"); } catch (e) { /* run without pictures */ } }
+	// ---- the live part: the reader's looks -> a state for the painter (0.3.0: CRUOR's Predictor.compute, from pixels) --------------------
+	const LIT = 0.82, FLOOR = 18, COMBAT_S = 6.0, HOLD_S = 2.0, PRESS_HOLD_S = 2.5, DECAY = 0.9995, TICK = 0.6, UNPAID_S = 1.5;
+	// = CRUOR's predictor LIT_MIN / DIP_MIN (12-04 17:00, "predict's own lit check"): against the icon's own picture, not a fading peak
+	const LIT_MIN = 0.82, DIP_MIN = 0.15, BOX = [0.176, 0.912, 0.088, 0.647];   // BOX = reader.js's looked-at part of an icon (x0, x1, y0, y1)
+	// which brightness the lit check uses: "cruor" = CRUOR's own patch + luma (default; LIT_MIN / DIP_MIN were tuned on it), "reader" =
+	// reader.js's looked-at box, mean of r + g + b (0.3.0's first port). Set CR.LIT_PATCH before predict starts to switch (A/B tests).
+	const litPatch = () => (CR.LIT_PATCH === "reader" ? "reader" : "cruor");
+	const READ_EVERY = 3.0;                                    // = cruor_icons.PERIOD_S: the bars are read by picture every 3 s
+	const ADR_KEEP = 5.0;                                      // a failed adrenaline read keeps the last good one this long, then 0 (no guess)
+	// = the book's hold_s (a just-pressed basic is out of the next press for 1 s, everything else 2.5 s)
+	const HOLD_BOOK = { magic_basic: 1.0, melee_basic: 1.0, ranged_basic: 1.0, snap_shot: 1.0, bombardment: 1.0 };
+	// = CRUOR's CHANNEL_TICKS after the book's update (Rapid Fire 8, Asphyxiate 7, Assault 7: the book re-read the wiki; CRUOR's own table had 5)
+	const CHANNEL_TICKS = { rapid_fire: 8, asphyxiate: 7, assault: 7 };
+	// = CRUOR's extras: the blue rings
+	const DEF_ORDER = { magic: ["devotion", "disruption_shield", "reflect", "barricade", "divert", "debilitate", "anticipation"],
+		melee: ["devotion", "reflect", "barricade", "divert", "debilitate", "anticipation"], ranged: ["devotion", "reflect", "barricade", "divert", "debilitate", "anticipation"] };
+	const BIG_HITS = new Set(["greater death's swiftness", "deadshot", "rapid fire", "snipe", "overpower", "meteor strike", "berserk", "omnipower",
+		"greater sunshine", "tsunami", "weapon special", "eof special", "greater concentrated blast"]);
+	const HP_GUARD = 50, HP_FOOD = 30, RUNIC_ON = new Set(["dragon breath", "greater sonic wave"]), RUNIC_ULTS = new Set(["greater sunshine", "tsunami"]);
+	const pad2 = (x, n) => String(x).padStart(n || 2, "0");
+	const clock = (t) => { const d = new Date(t * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; };
+
+	// = CRUOR's tick clock's style vote (_vote_slot_style) on one slot's mean colour (its bright pixels). null = no say.
+	function voteColour(r, g, b) {
+		if (g - r >= 7 && g - b >= 7) { return "ranged"; }
+		if (b - r >= 10 && b >= g - 5) { return r > 95 && b > 130 && Math.abs(r - g) > 25 ? "necromancy" : "magic"; }
+		if (r - b >= 18 && g - b >= 8) { return "melee"; }
+		if (b > 105 && r > 85 && g < 85) { return "necromancy"; }
+		return null;
+	}
+
+	// = CRUOR's tick clock's server-tick lock: the phase of the 0.6 s grid from the last 12 sweep onsets (a circular mean; with the onsets spread
+	// out, the last one), and gcd_end_time: the global cooldown's end snapped onto that grid.
+	class TickLock {
+		constructor() { this.sweeps = []; this.phase = null; }
+		addSweep(t) {
+			this.sweeps.push(t);
+			if (this.sweeps.length > 12) { this.sweeps.shift(); }
+			let mx = 0, my = 0;
+			for (const s of this.sweeps) { const a = 2 * Math.PI * ((((s % TICK) + TICK) % TICK) / TICK); mx += Math.cos(a); my += Math.sin(a); }
+			mx /= this.sweeps.length; my /= this.sweeps.length;
+			const p = Math.hypot(mx, my) >= 0.35 ? (Math.atan2(my, mx) / (2 * Math.PI)) * TICK : t;
+			this.phase = ((p % TICK) + TICK) % TICK;
+		}
+		gcdEnd(now, ls) {
+			if (!(ls > 0) || now - ls >= GCD - 0.03) { return now; }
+			const raw = ls + GCD;
+			return this.phase == null ? raw : this.phase + Math.round((raw - this.phase) / TICK) * TICK;
+		}
+	}
+	CR.TickLock = TickLock;
+
 	CR.Predictor = class {
 		constructor(opts) {
 			this.bars = []; this.lang = (opts && opts.lang) || (() => "en");
-			this.peak = []; this.wpk = []; this.pressed = {}; this.sticky = null; this.last = null; this.lastOk = -1e9;
+			this.recognise = (opts && opts.recognise) || null;          // (bar index) -> the ability on each of its slots, read from the screen now
+			this.onFile = (opts && opts.onFile) || null;                // (bar, col, style, id): a slot read by picture twice the same
+			this.onDecision = (opts && opts.onDecision) || null;        // a gold change, CRUOR's decision-log line
+			this.ticks = new TickLock();
+			this.setBars([]);
 		}
 		// bars as stored ({ x, y, size, pitch, slots: [{ ab, key, pic }] }), in the reader's slot order
 		setBars(bars) {
 			this.bars = bars || []; this.slots = [];
 			this.bars.forEach((b, bi) => b.slots.forEach((s, c) => this.slots.push({ bar: bi, col: c, ab: s.ab || null, key: s.key || "", pic: s.pic || null, rect: CR.slotRect(b, c) })));
 			this.peak = new Float32Array(this.slots.length); this.wpk = new Int16Array(this.slots.length);
-			this.pressed = {}; this.sticky = null; this.last = null; this.lastOk = -1e9;
+			this.pressed = {}; this.sticky = null; this.last = null; this.lastOk = -1e9; this.adrHist = []; this.chan = null; this.decKey = null;
+			this.act = { adr: -1e9, life: -1e9, digits: -1e9 }; this.prevAdr = null; this.prevLife = null;
+			this.pend = new Map(); this.readT = -1e9; this.adrGood = null; this.lh = [];
+			// the style bar = the marked bar with the most combat abilities (CRUOR's row 2, weapon-linked on his PC); its contents per style
+			let best = this.bars.length ? 0 : -1, bestN = 0;              // none set (bars found on screen, not recognised yet): the first
+			this.bars.forEach((b, bi) => { const n = b.slots.filter((s) => { const a = s.ab && CR.ability(s.ab); return a && PRIORITY[a.style]; }).length; if (n > bestN) { bestN = n; best = bi; } });
+			this.main = best;
+			this.maps = [];
+			this.style = null; this.flips = 0; this.flipT = null;
+			if (best >= 0) {
+				const abs = this.bars[best].slots.map((s) => s.ab || null);
+				const st = this.majority(abs);
+				if (st) { this.maps.push({ style: st, sig: null, abs }); }
+			}
 		}
-		// the reader named the slot a press came from: that ability is not the gold again for a moment
-		onIdent(ts, abId) { if (abId) { this.pressed[abId] = ts; } }
+		majority(abs) {
+			const n = {};
+			for (const id of abs) { const a = id && CR.ability(id); if (a && PRIORITY[a.style]) { n[a.style] = (n[a.style] || 0) + 1; } }
+			let best = null;
+			for (const k of Object.keys(n)) { if (!best || n[k] > n[best]) { best = k; } }
+			return best;
+		}
+		// Fighting, without a press (0.3.0, his live test on another account: "waiting for a fight" in the middle of one). CRUOR's rule is
+		// "an ability used in the last 6 s" (a sweep, or the game log, which Alt1 cannot read). Pixels that also say a fight is on: the
+		// adrenaline bar rising, the life bar dropping, and a countdown number changing on a slot (that one only within 30 s of another sign:
+		// cooldowns keep counting after a fight).
+		noteAdr(v, now) { if (typeof v === "number") { if (this.prevAdr != null && v - this.prevAdr >= 0.8) { this.act.adr = now; } this.prevAdr = v; } }
+		noteLife(v, now) { if (typeof v === "number") { if (this.prevLife != null && this.prevLife - v >= 0.5) { this.act.life = now; } this.prevLife = v; } }
+		activity(reader, now) {
+			const firm = Math.max(reader.lastSweep, this.act.adr, this.act.life);
+			return now - firm <= 30 ? Math.max(firm, this.act.digits) : firm;
+		}
+		// the reader saw a sweep (an ability used): the tick grid learns it; a channel is cut by a press after it began
+		onSweep(ts) {
+			this.ticks.addSweep(ts);
+			if (this.chan && ts > this.chan.start + 0.3 && ts < this.chan.end) { this.chan = null; }
+		}
+		// the reader named the slot a press came from: out of the next press for its hold; a channel starts
+		onIdent(ts, abId) {
+			if (!abId) { return; }
+			this.pressed[abId] = ts;
+			if (CHANNEL_TICKS[abId]) { this.chan = { start: ts, end: ts + CHANNEL_TICKS[abId] * TICK }; }
+		}
 		// which slot holds `id` (its greater / base partner answers for it too)
 		slotFor(id) {
 			let fam = -1;
@@ -181,82 +278,251 @@
 			}
 			return fam;
 		}
-		// one look: lit[i] / cooling[i] from the reader's newest look against each slot's own brightest
-		readSlots(reader) {
+		// the style bar's style from its icons' colours (CRUOR's tick clock: bar_style: the slots' votes), and a signature of what sits on it
+		barStyle(s) {
+			if (this.main < 0 || !s.col) { return { style: null, sig: null }; }
+			const n = {}, sig = [];
+			for (let i = 0; i < this.slots.length; i++) {
+				if (this.slots[i].bar !== this.main) { continue; }
+				const v = s.coln[i] >= 24 ? voteColour(s.col[3 * i], s.col[3 * i + 1], s.col[3 * i + 2]) : null;
+				sig.push(v ? v[0] : ".");
+				if (v) { n[v] = (n[v] || 0) + 1; }
+			}
+			let best = null, tie = false;
+			for (const k of Object.keys(n)) { if (!best || n[k] > n[best]) { best = k; tie = false; } else if (n[k] === n[best]) { tie = true; } }
+			return { style: best && !tie && n[best] >= 2 ? best : null, sig: sig.join("") };
+		}
+		sigDiff(a, b) { let d = 0; for (let i = 0; i < Math.min(a.length, b.length); i++) { if (a[i] !== "." && b[i] !== "." && a[i] !== b[i]) { d++; } } return d; }
+		// the bar flipped to another preset (weapon-linked bars, a hybrid switch): its slots now hold that style's abilities
+		flip(style, sig, s, now) {
+			let m = null, md = 1e9;
+			for (const x of this.maps) { if (x.style !== style) { continue; } const d = x.sig ? this.sigDiff(x.sig, sig) : 0; if (d < md) { md = d; m = x; } }
+			if (!m || md >= 3) {
+				// the new bar's pictures, on this very look (cruor_icons reads every 3 s and files a slot on its second same read: here the
+				// flip's own read is used at once and still needs a second same read before it is kept for good, see identify())
+				const abs = this.recognise ? this.recognise(this.main) : this.readBar(this.main, this.reader);
+				if (abs && this.majority(abs) === style) { m = { style, sig, abs }; this.maps.push(m); }
+			}
+			if (m && !m.sig) { m.sig = sig; }
+			for (let i = 0; i < this.slots.length; i++) {
+				if (this.slots[i].bar !== this.main) { continue; }
+				this.slots[i].ab = m ? m.abs[this.slots[i].col] || null : null;    // no map for this style: nothing of the old style stays
+				this.peak[i] = s.lum[i]; this.wpk[i] = s.white[i];                  // = CRUOR's tick clock: a style flip resets each slot's brightest
+			}
+			this.style = style; this.sig = sig; this.sticky = null; this.last = null; this.flips++; this.flipT = now; this.pend.clear();
+		}
+		// cruor_icons.Matcher.read_row: what each slot of one bar shows, by picture (null = not sure)
+		readBar(bi, reader) {
+			if (!CR.icons || !CR.icons.has() || !reader || !reader.px) { return null; }
+			const px = (x, y) => reader.px(x, y), out = [];
+			for (const sl of this.slots) { if (sl.bar === bi) { out[sl.col] = CR.icons.matchSlot(px, sl.rect[0], sl.rect[1], sl.rect[2]).id; } }
+			return out;
+		}
+		// = cruor_icons.Recognizer.observe: every READ_EVERY s, on a clean look (no global cooldown running), every slot of every bar is read
+		// by picture; a name is filed when two reads in a row agree; a slot read as nothing keeps what it had. Unknown, dark and cooling
+		// slots are simply read again next time.
+		identify(reader, now) {
+			if (!CR.icons || !CR.icons.has() || !reader.px || now - this.readT < READ_EVERY) { return; }
+			if (reader.lastSweep > -1e8 && now - reader.lastSweep < GCD + 0.15) { return; }
+			this.readT = now;
+			const px = (x, y) => reader.px(x, y);
+			this.slots.forEach((sl, i) => {
+				const id = CR.icons.matchSlot(px, sl.rect[0], sl.rect[1], sl.rect[2]).id;
+				if (!id || sl.ab === id) { this.pend.delete(i); return; }
+				if (this.pend.get(i) !== id) { this.pend.set(i, id); return; }
+				this.pend.delete(i);
+				for (const o of this.slots) { if (o !== sl && o.bar === sl.bar && o.ab === id) { o.ab = null; } }   // an ability sits in one slot of a bar
+				sl.ab = id; this.peak[i] = 0;
+				if (sl.bar === this.main) { const m = this.maps.find((x) => x.style === this.style); if (m) { m.abs[sl.col] = id; } }
+				if (this.onFile) { this.onFile(sl.bar, sl.col, this.style, id); }
+			});
+		}
+		// slots that show an icon but hold no known ability (the panel asks for a retake out of combat)
+		unknown(reader) {
+			const s = reader.samples[reader.samples.length - 1];
+			if (!s || this.main < 0) { return null; }
+			let n = 0, of = 0;
+			this.slots.forEach((sl, i) => { if (sl.bar === this.main) { of++; if (!sl.ab && s.lum[i] >= FLOOR) { n++; } } });
+			return { n, of };
+		}
+		// one look: lit[i] from the reader's newest look against each slot's own brightest
+		readSlots(reader, now) {
+			this.reader = reader;
 			const s = reader.samples[reader.samples.length - 1], n = this.slots.length;
 			if (!s || s.lum.length !== n) { return null; }
-			const lit = new Uint8Array(n);
-			for (let i = 0; i < n; i++) {
-				const v = s.lum[i];
-				if (v >= this.peak[i] * DECAY) { this.wpk[i] = this.peak[i] > 0 ? Math.min(this.wpk[i], s.white[i]) : s.white[i]; this.peak[i] = v; } else { this.peak[i] *= DECAY; }
-				// lit: bright against its own best, and no countdown number grown on it (Rapid Fire's own picture has some white of its own)
-				lit[i] = this.peak[i] >= 2 * FLOOR && v >= LIT * this.peak[i] && 10 * s.white[i] < 17 * this.wpk[i] + 60 ? 1 : 0;
+			const bs = this.barStyle(s);
+			// the very look the bar changes: another style, or the same style with three or more slots now another colour (another preset)
+			if (bs.style && (bs.style !== this.style || (this.sig && this.sigDiff(this.sig, bs.sig) >= 3))) { this.flip(bs.style, bs.sig, s, now); }
+			// a countdown number changing since about a second ago on any slot that holds an ability
+			let old = null;
+			for (let j = reader.samples.length - 2; j >= 0; j--) { const d = s.t - reader.samples[j].t; if (d >= 0.9) { old = d <= 2.0 ? reader.samples[j] : null; break; } }
+			if (old && old.white.length === n) {
+				for (let i = 0; i < n; i++) { if (this.slots[i].ab && Math.max(s.white[i], old.white[i]) >= 10 && Math.abs(s.white[i] - old.white[i]) >= 4) { this.act.digits = now; break; } }
 			}
-			return { lit, t: s.t };
+			this.identify(reader, now);
+			const lit = new Uint8Array(n), cool = new Uint8Array(n);
+			const ls = reader.lastSweep > -1e8 ? reader.lastSweep : 0, inG = ls > 0 && now - ls < GCD + 0.15;
+			const px = reader.px ? (x, y) => reader.px(x, y) : null;
+			// CRUOR's own patch on every slot this look, kept ~4 s (its _lh: the main bar's lumas of the last ~4 s)
+			const cruorPatch = litPatch() === "cruor" && px && CR.icons;
+			let pl = null;
+			if (cruorPatch) {
+				pl = new Float32Array(n).fill(NaN);
+				this.slots.forEach((sl, i) => { const v = CR.icons.patchLuma((x, y) => px(sl.rect[0] + x, sl.rect[1] + y), sl.rect[2]); if (v != null) { pl[i] = v; } });
+				this.lh.push({ t: s.t, lum: pl });
+				while (this.lh.length && s.t - this.lh[0].t > 4.0) { this.lh.shift(); }
+			}
+			for (let i = 0; i < n; i++) {
+				const v = s.lum[i], sl = this.slots[i];
+				if (v >= this.peak[i] * DECAY) { this.wpk[i] = this.peak[i] > 0 ? Math.min(this.wpk[i], s.white[i]) : s.white[i]; this.peak[i] = v; } else { this.peak[i] *= DECAY; }
+				// the countdown number: cruor_icons.Countdowns (5+ white pixels in the number's box that are not the picture's own); without the
+				// picture, the old rule (the slot's white grew to 1.7 times its lit look)
+				const cd = px && sl.ab && CR.icons ? CR.icons.countdown(px, sl.rect[0], sl.rect[1], sl.rect[2], sl.ab) : null;
+				cool[i] = (cd != null ? cd >= CR.icons.COUNTDOWN_MIN_PX : 10 * s.white[i] >= 17 * this.wpk[i] + 60) ? 1 : 0;
+				// = CRUOR's Predictor._main_ready: against the picture's own brightness T. Outside a global cooldown lit = LIT_MIN of it;
+				// inside one, ready = it DIPPED by DIP_MIN when the sweep began and climbs back. No picture / no history: the old test.
+				const usePatch = cruorPatch && !Number.isNaN(pl[i]);
+				const T = sl.ab && CR.icons ? (usePatch ? CR.icons.artPatch(sl.ab, sl.rect[2]) : CR.icons.artLum(sl.ab, sl.rect[2], BOX)) : null;
+				const vv = usePatch ? pl[i] : v, hist = usePatch ? this.lh : reader.samples;
+				let ok = null;
+				if (T && T >= 15) {
+					const r = vv / T;
+					if (!inG) { ok = r >= LIT_MIN; }
+					else {
+						const pre = [], post = [];
+						for (const x of hist) {
+							if (x.lum.length !== n || Number.isNaN(x.lum[i])) { continue; }
+							if (x.t >= ls - 0.5 && x.t <= ls - 0.1) { pre.push(x.lum[i] / T); }
+							if (x.t >= ls - 0.05 && x.t <= Math.min(now, ls + 0.45)) { post.push(x.lum[i] / T); }
+						}
+						if (pre.length && post.length) { const pmin = Math.min(...post); ok = Math.max(...pre) - pmin >= DIP_MIN && (now - ls < 0.35 || r - pmin >= 0.03); }
+					}
+				}
+				if (ok === null) { ok = this.peak[i] >= 2 * FLOOR && v >= LIT * this.peak[i]; }
+				lit[i] = ok && !cool[i] ? 1 : 0;
+			}
+			return { lit, cool, t: s.t };
 		}
 		styleOf(lit) {
+			if (this.style) { return PRIORITY[this.style] ? this.style : null; }
 			const n = { magic: [0, 0], ranged: [0, 0], melee: [0, 0] };
 			this.slots.forEach((s, i) => { const a = s.ab && CR.ability(s.ab); if (a && n[a.style]) { n[a.style][1]++; if (lit[i]) { n[a.style][0]++; } } });
 			let best = null;
 			for (const st of ["magic", "ranged", "melee"]) { if (n[st][1] && (!best || n[st][0] > n[best][0] || (n[st][0] === n[best][0] && n[st][1] > n[best][1]))) { best = st; } }
 			return best;
 		}
-		// the state the painter draws, or null (not fighting, nothing to say)
-		state(reader, now, adrRead) {
-			if (!this.slots || !this.slots.length) { return null; }
-			const rd = this.readSlots(reader);
-			const fighting = rd && reader.lastSweep > -1e8 && now - reader.lastSweep <= COMBAT_S;
-			if (!fighting) { this.sticky = null; this.last = null; return null; }
-			const inGcd = now - reader.lastSweep < GCD;
-			const due = inGcd ? reader.lastSweep + GCD : now;
-			if (inGcd && this.last) { return Object.assign({}, this.last, { tick_epoch: due, steps: this.last.steps.map((x, i) => Object.assign({}, x, { fire: due + i * GCD })) }); }
-			const lit = rd.lit, style = this.styleOf(lit);
-			if (!style) { return null; }
-			const lst = PRIORITY[style], need = {};
-			for (const e of lst) { if (!(e[0] in need)) { need[e[0]] = e[1]; } }
-			let adr = 0;
-			const readOk = typeof adrRead === "number" && Number.isFinite(adrRead);
-			for (const e of readOk ? [] : lst) {
-				const i = this.slotFor(idOf(e[0]));
-				if (i >= 0 && lit[i]) { adr = Math.max(adr, (ULTS[style] || []).includes(e[0]) || e[1] >= FULL ? 100 : e[1]); }
+		// = _adr_unpaid: a spender pressed in the last 1.5 s whose cost the bar has not shown yet is paid here, for the plan only
+		unpaid(adr, now, need) {
+			this.adrHist.push([now, adr]);
+			while (this.adrHist.length && now - this.adrHist[0][0] > 6) { this.adrHist.shift(); }
+			let out = adr;
+			for (const [id, t] of Object.entries(this.pressed)) {
+				if (!(now - t >= 0 && now - t <= UNPAID_S)) { continue; }
+				const cost = need[id] || 0;
+				if (cost <= 0) { continue; }
+				const peak = Math.max(adr, ...this.adrHist.filter((x) => x[0] >= t - 0.35).map((x) => x[1]));
+				if (peak < 0.9 * cost) { continue; }                        // the bar could not pay it: the game ignored that press
+				if (peak - adr < 0.6 * cost) { out = Math.max(0, out - cost); }
 			}
-			if (readOk) { adr = adrRead; }
-			const ready = (nm, k) => {
+			return out;
+		}
+		// the state the painter draws, or null (not fighting, nothing to say). adrRead / lifeRead: percent read from the screen or null.
+		state(reader, now, adrRead, lifeRead) {
+			if (!this.slots || !this.slots.length) { return null; }
+			const rd = this.readSlots(reader, now);
+			const fighting = rd && now - this.activity(reader, now) <= COMBAT_S;
+			if (!fighting) { this.sticky = null; this.last = null; return null; }
+			const ls = reader.lastSweep > -1e8 ? reader.lastSweep : 0;
+			const chanEnd = this.chan && this.chan.end > now ? this.chan.end : 0;
+			const tg = Math.max(this.ticks.gcdEnd(now, ls), chanEnd);
+			const due = tg > now ? tg : now;
+			const lit = rd.lit, cool = rd.cool, style = this.styleOf(lit);
+			if (!style) { return null; }
+			const lst = PRIORITY[style], need = {}, needId = {};
+			for (const e of lst) { if (!(e[0] in need)) { need[e[0]] = e[1]; needId[idOf(e[0])] = e[1]; } }
+			// adrenaline: the bar's own reading (adren.js); a failed read keeps the last good one ADR_KEEP s, then 0. No guess from lit slots
+			// (the tester's Felca replay: the guess made spenders look affordable)
+			const readOk = typeof adrRead === "number" && Number.isFinite(adrRead);
+			if (readOk) { this.adrGood = [adrRead, now]; }
+			const adrUse = readOk ? adrRead : (this.adrGood && now - this.adrGood[1] <= ADR_KEEP ? this.adrGood[0] : 0);
+			const adr = this.unpaid(adrUse, now, needId);
+			// = why_not: None = it may be press k; else the reason, in CRUOR's words
+			const whyNot = (nm, k) => {
 				const id = idOf(nm), i = this.slotFor(id);
-				if (i < 0 || !lit[i]) { return false; }
-				return !(k === 0 && this.pressed[id] != null && now - this.pressed[id] < PRESS_HOLD_S);
+				if (k === 0 && this.pressed[id] != null && now - this.pressed[id] < (HOLD_BOOK[id] || PRESS_HOLD_S)) { return `pressed ${(now - this.pressed[id]).toFixed(1)} s ago`; }
+				if (i < 0) { return "its slot is not lit"; }
+				if (cool[i]) { return "its countdown number shows"; }
+				return lit[i] ? null : "its slot is dark";
 			};
-			let names = pick(style, ready, adr, { n: 3 });
-			if (!names.length) { return this.hold(now); }
-			// the gold stays until pressed (or it can no longer be pressed)
-			// a press since it became gold ends the hold: a basic or a special shows no countdown number, so "which one" is not always
-			// known, and holding past any press kept a basic gold while better abilities lit up (seen on his recording in the stand-in)
-			if (this.sticky && reader.lastSweep > this.sticky.t) { this.sticky = null; }
+			const ready = (nm, k) => whyNot(nm, k) === null;
+			let names = pick(style, ready, adr, { n: 5 });
+			if (!names.length) { return this.hold(now, due); }
+			// the gold stays until pressed (or it can no longer be pressed). A press since it became gold also ends the hold: a basic or a
+			// special shows no countdown number, so which one was pressed is not always known.
+			if (this.sticky && ls > this.sticky.t) { this.sticky = null; }
 			const sk = this.sticky;
+			let heldSince = null;
 			if (sk && sk.style === style && sk.name !== names[0]) {
-				const pressed = this.pressed[idOf(sk.name)] != null && this.pressed[idOf(sk.name)] >= sk.t - 0.2;
 				let held = [];
-				if (!pressed && ready(sk.name, 0) && adr >= (need[sk.name] || 0)) { held = pick(style, ready, adr, { n: 3, first: sk.name }); }
+				if (ready(sk.name, 0) && adr >= (need[sk.name] || 0)) { held = pick(style, ready, adr, { n: 5, first: sk.name }); }
 				if (held.length && rule7(sk.name, names[0], adr, need)) { held = []; }
-				if (held.length) { names = held; }
+				if (held.length) { names = held; heldSince = sk.t; }
 			}
 			if (!sk || sk.style !== style || sk.name !== names[0]) { this.sticky = { style, name: names[0], t: now }; }
 			const ults = ULTS[style] || [];
 			const altN = pick(style, ready, adr, { n: 1, exclude: ults.includes(names[0]) ? ults.slice() : [names[0]] })[0] || null;
 			const stepOf = (nm, i) => {
 				const id = idOf(nm), si = this.slotFor(id), s = si >= 0 ? this.slots[si] : null, a = CR.ability(id);
-				return { name: a ? CR.abilityName(a, this.lang()) : nm, kind: "ab", ab: id, rect: s ? s.rect : null, key: s ? s.key : "", pic: s ? s.pic : null,
+				return { name: a ? CR.abilityName(a, this.lang()) : nm, cname: nm, kind: "ab", ab: id, rect: s ? s.rect : null, key: s ? s.key : "", pic: s ? s.pic : null,
 					icon: a && a.icon ? `icons/${a.icon}` : null, fire: due + i * GCD, gear: null, tag: id === "wspec" || id === "eof" ? CR.specLabel({ kind: id }) : null, ult: ults.includes(nm) };
 			};
 			const steps = names.map(stepOf), alt = altN ? stepOf(altN, 0) : null;
+			const extras = this.extras(style, names, lifeRead, ready);
+			this.decision(style, names, adr, due, now, heldSince, whyNot);
 			const sname = { magic: "Magic", ranged: "Ranged", melee: "Melee" }[style];   // ui.js puts the words in the player's language
 			this.last = { active: true, mode: "predict", plan: "Predict", title: sname, idx: 0, n: 0,
-				style, steps, alt: alt && steps[0].ult ? { name: alt.name, rect: alt.rect } : null, swaps: [], extras: [], tick_epoch: due, adr, adrRead: readOk };
+				style, steps, alt: alt && steps[0].ult ? { name: alt.name, rect: alt.rect } : null, swaps: [], extras, tick_epoch: due, adr, adrRead: readOk,
+				life: typeof lifeRead === "number" ? lifeRead : null, channel: chanEnd > now ? chanEnd : null };
 			this.lastOk = now;
 			return this.last;
 		}
-		hold(now) {
-			if (this.last && now - this.lastOk < HOLD_S) { return this.last; }
+		// = CRUOR's extras: a defensive at <= 50 % life, food and Immortality at <= 30 %, Vital Drain with a big hit, Runic Charge before
+		// Dragon Breath (or Greater Sonic Wave on the way to an ultimate). Each only when its slot is on a marked bar and lit.
+		extras(style, names, hp, ready) {
+			const out = [], gold = names[0] || "";
+			const add = (id, why) => { const i = this.slotFor(id); if (i >= 0 && this.slots[i].ab === id && ready(id.replace(/_/g, " "), 0)) { out.push({ name: CR.ability(id) ? CR.abilityName(CR.ability(id), this.lang()) : id, rect: this.slots[i].rect, why }); return true; } return false; };
+			if (typeof hp === "number" && hp <= HP_GUARD) { for (const id of DEF_ORDER[style] || DEF_ORDER.melee) { if (add(id, `life points ${Math.round(hp)} %`)) { break; } } }
+			if (typeof hp === "number" && hp <= HP_FOOD) { add("eat_food", `life points ${Math.round(hp)} %`); add("immortality", `life points ${Math.round(hp)} %`); }
+			if (BIG_HITS.has(gold.toLowerCase())) { add("vital_drain", `lifesteal on ${gold}`); }
+			if (style === "magic" && RUNIC_ON.has(gold.toLowerCase())) {
+				const ultNext = names.slice(1, 3).some((p) => RUNIC_ULTS.has(String(p).toLowerCase()));
+				if (gold.toLowerCase() === "dragon breath" || ultNext) { add("runic_charge", `empowers ${gold}`); }
+			}
+			return out;
+		}
+		// = _decision_log: one line per gold change, with the first three entries above it in his order and why each was passed over
+		decision(style, names, adr, due, now, heldSince, whyNot) {
+			const key = style + "|" + names[0];
+			if (key === this.decKey) { return; }
+			this.decKey = key;
+			const passed = [];
+			for (const e of PRIORITY[style] || []) {
+				if (e[0] === names[0] || passed.length >= 3) { break; }
+				const nd = Number(e[1]);
+				let why = adr < nd ? `bar ${Math.round(adr)} < ${Math.round(nd)}` : whyNot(e[0], 0);
+				if (why == null && e[2] && !wantOk(blankSup(), e[2], (x) => whyNot(x, 0) == null, adr, new Set(), 0)) { why = `condition ${e[2]}`; }
+				passed.push({ name: e[0], why: why || "its pay-off cannot come right after it" });
+			}
+			const rec = { t: Math.round(now * 1000) / 1000, at: clock(now) + "." + pad2(Math.floor((now % 1) * 1000), 3), style, adr: Math.round(adr * 10) / 10, gold: names[0],
+				why: heldSince ? `held: gold since ${clock(heldSince)}` : "the first allowed in his order", due_in_s: Math.round((due - now) * 100) / 100,
+				next: names.slice(1, 5), passed, necklace: null, effects_on: {} };
+			if (this.onDecision) { this.onDecision(rec); }
+		}
+		// a moment with nothing ready keeps the last marks HOLD_S (CRUOR's _loop), due when the global cooldown ends
+		hold(now, due) {
+			if (this.last && now - this.lastOk < HOLD_S) {
+				return due == null ? this.last : Object.assign({}, this.last, { tick_epoch: due, steps: this.last.steps.map((x, i) => Object.assign({}, x, { fire: due + i * GCD })) });
+			}
 			this.last = null; this.sticky = null;
 			return null;
 		}

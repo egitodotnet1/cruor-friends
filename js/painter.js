@@ -38,12 +38,33 @@
 		if (next <= t) { next += Math.ceil((t - next) / TICK + 1e-9) * TICK; }
 		drawTimer = setTimeout(schedule, Math.max(0, (next - t) * 1000));
 	}
-	// a short line of text above a bar for 1.5 s (the Alt+1 switch); its own group, so the marks are not touched
-	P.toast = function (text, rect) {
-		if (!CR.A.canOverlay() || typeof alt1.overLayText !== "function") { return false; }
-		const k = K();
+	// the Alt+1 switch's notice for 1.5 s (0.3.0: his "plain gold text on the health bar is not acceptable"): the strip's own tag grammar -
+	// a solid ink plate, cream bold words, a 1 px line under it (lit gold = on, dark gold = off) and a gold pip - where the strip's tag goes,
+	// above the left end of the top bar. Its own overlay group, so the marks and the strip are not touched. Solid pixels only.
+	P.toast = function (text, on) {
+		P.lastToast = { text, on };
+		if (!CR.A.canOverlay() || typeof alt1.overLayImage !== "function") { return false; }
+		const rb = P.railBox();
+		if (!rb) { return false; }
+		const q = rb.sc * K(), z = Math.max(1, Math.round(q)), pal = PALETTES[palName()];
+		const INK = PALETTES.common.key, CREAM = PALETTES.common.cream;
+		const mc = document.createElement("canvas").getContext("2d");
+		const font = `bold ${Math.max(8, Math.round(10 * q))}px "Segoe UI", Arial, sans-serif`;
+		mc.font = font;
+		const pip = Math.round(6 * q), padX = Math.round(5 * q), th = Math.round(15 * q);
+		const tw = padX + pip + padX + Math.ceil(mc.measureText(text).width) + padX;
+		const c = document.createElement("canvas");
+		c.width = tw; c.height = th + z;
+		const g = c.getContext("2d");
+		box(g, 0, 0, tw, th, INK);
+		box(g, padX, Math.round((th - pip) / 2), pip, pip, on ? pal.seg_lit : pal.seg_unlit);
+		g.font = font; g.textBaseline = "middle"; g.textAlign = "left";
+		g.fillStyle = `rgb(${CREAM.join(",")})`;
+		g.fillText(text, padX + pip + padX, th / 2 + 0.5);
+		box(g, 0, th, tw, z, on ? pal.seg_lit : pal.seg_unlit);
+		const x = Math.round(rb.x * K() + 4 * q), y = Math.max(0, Math.round(rb.y * K() + (R_CUR_Y - R_CUR / 2 - 26) * q));
 		alt1.overLaySetGroup("cruorf_toast"); alt1.overLayClearGroup("cruorf_toast");
-		alt1.overLayText(text, mix(255, 224, 110), 14, Math.round(rect[0] * k), Math.max(0, Math.round((rect[1] - 22) * k)), 1500);
+		alt1.overLayImage(x, y, encodeBGRA(g, c.width, c.height), c.width, 1500);
 		return true;
 	};
 	P.clear = function () {
@@ -61,7 +82,7 @@
 		panel(active ? s : null, ticks);
 		if (!CR.A.canOverlay()) { return; }
 		const L = look();
-		const key = active ? JSON.stringify([s.idx, s.n, ticks, s.alt && s.alt.rect, s.steps.map((x) => [x.name, x.rect, x.gear]), (s.swaps || []).map((w) => [w.name, w.rect]),
+		const key = active ? JSON.stringify([s.idx, s.n, ticks, s.alt && s.alt.rect, s.steps.map((x) => [x.name, x.rect, x.gear]), (s.extras || []).map((w) => w.rect), (s.swaps || []).map((w) => [w.name, w.rect]),
 			L.marks, L.palette, K()]) : "idle";
 		if (key === lastKey && Date.now() - lastDrawAt < 1200) { drawRail(); return; }   // nothing new on the bar (the shapes live 2 s)
 		lastKey = key; lastDrawAt = Date.now();
@@ -172,6 +193,7 @@
 		if (steps[1] && steps[1].rect) { putMark(steps[1].rect, same(steps[1].rect) ? "again_1" : "then_1", pal); }   // press 2
 		if (s.alt && s.alt.rect && !same(s.alt.rect)) { putMark(s.alt.rect, "alt", pal); }                          // predict: the purple choice
 		for (const w of (s.swaps || [])) { if (w.rect) { putMark(w.rect, "swap", pal); } }                           // swap this first: an ember ring
+		for (const w of (s.extras || [])) { if (w.rect) { putMark(w.rect, "guard", pal); } }                         // predict: a defensive, food, Vital Drain: a blue ring
 		if (!nx.rect) { return; }
 		putMark(nx.rect, ticks === 0 ? "closed" : `next_lit${Math.max(0, Math.min(2, 3 - ticks))}`, pal);
 		if (nx.gear) { putMark(nx.rect, "pip", pal); }

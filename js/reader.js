@@ -17,7 +17,8 @@
 	const PRE0 = 0.5, PRE1 = 0.1, POST0 = 0.3, POST1 = 0.9; // the number is looked for 0.3-0.9 s after the sweep, against 0.5-0.1 s before
 	const LATE = 1.7;                                       // with looks far apart: the first look after that window still counts, up to here
 	const GAIN = 0.0295;                                    // new white pixels needed, as a share of the looked-at box (14 px of 475)
-	const KEEP = 3.0;                                       // seconds of reads kept
+	const KEEP = 3.0;
+	const COLOUR_MIN = 110;                                 // = CRUOR's style vote: only pixels brighter than this count for the colour                                       // seconds of reads kept
 	const ONE_MAX = 1600000;                                // bytes: bars that fit a box this small are read with ONE capture (Alt1 moves 4,000,000 at most)
 	const clock = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());   // only for the "how long did it take" numbers
 
@@ -32,6 +33,7 @@
 		// bars: [{ x, y, size, pitch, count, watch }] in game-window pixels (x, y = the first icon's top-left corner).
 		// watch: one value per slot. false / 0 = nothing set; true / 1 = an ability; 2 = a special-attack ability (it darkens with the others
 		// but never shows a countdown number, so it is counted for the sweep and never named). With none set anywhere, every slot is watched.
+		// 0.3.0: a slot with nothing set is watched like a special (counted for the sweep, never named).
 		setBars(bars) {
 			this.bars = []; this.slots = [];
 			const any = (bars || []).some((b) => (b.watch || []).some(Boolean));
@@ -46,17 +48,23 @@
 					cols.push([Math.round(sx + BX0 * S), Math.round(sx + BX1 * S)]);
 				}
 				const rx = cols[0][0], rw = cols[n - 1][1] - rx;
-				this.bars.push({ rx, ry: by0, rw, rh: by1 - by0, cols, first: this.slots.length });
+				// 0.3.0: the capture takes each whole icon and 4 px round it (CRUOR's icon reader looks +-3 px round a slot); the brightness,
+				// white and colour above are still measured on the same part of each icon as before
+				const cx = Math.floor(b.x) - 4, cy = Math.floor(b.y) - 4;
+				const cw = Math.ceil(b.x + (n - 1) * b.pitch + S) + 4 - cx, ch = Math.ceil(b.y + S) + 4 - cy;
+				this.bars.push({ rx, ry: by0, rw, rh: by1 - by0, cols, first: this.slots.length, cx, cy, cw, ch });
 				for (let c = 0; c < n; c++) {
 					this.slots.push({ bar: bi, col: c, area: (cols[c][1] - cols[c][0]) * (by1 - by0) });
-					flags.push(any ? (b.watch && b.watch[c] ? (b.watch[c] === 2 ? 2 : 1) : 0) : 1);
+					// 0.3.0 (the tester's replay of Felca's fight: 2 of 28 slots set, 15 of 46 sweeps seen): a slot with nothing set still counts
+					// for the sweep, like a special (2); only a slot with an ability set may name a press (1)
+					flags.push(any ? (b.watch && b.watch[c] ? (b.watch[c] === 2 ? 2 : 1) : 2) : 1);
 				}
 			});
 			// the one box that holds every bar's looked-at strip. Bars far apart make it too big to move in one piece: then one capture a bar.
 			this.box = null; this.one = false;
 			if (this.bars.length) {
-				const x0 = Math.min(...this.bars.map((b) => b.rx)), y0 = Math.min(...this.bars.map((b) => b.ry));
-				const x1 = Math.max(...this.bars.map((b) => b.rx + b.rw)), y1 = Math.max(...this.bars.map((b) => b.ry + b.rh));
+				const x0 = Math.min(...this.bars.map((b) => b.cx)), y0 = Math.min(...this.bars.map((b) => b.cy));
+				const x1 = Math.max(...this.bars.map((b) => b.cx + b.cw)), y1 = Math.max(...this.bars.map((b) => b.cy + b.ch));
 				this.box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 				this.one = this.box.w * this.box.h * 4 <= ONE_MAX;
 			}
@@ -72,25 +80,35 @@
 			if (!n) { return false; }
 			const c0 = clock();
 			const lum = new Float32Array(n), white = new Int16Array(n);
+			// 0.3.0: each slot's colour (the mean of its bright pixels, r + g + b > COLOUR_MIN): the combat style, read like CRUOR's bar style
+			const col = new Float32Array(3 * n), coln = new Int16Array(n);
 			const whole = this.one ? CR.A.regionRaw(this.box.x, this.box.y, this.box.w, this.box.h) : null;
 			if (this.one && !whole) { this.fails++; return false; }
+			const pix = [];
+			if (whole) { pix.push({ bin: whole, x: this.box.x, y: this.box.y, w: this.box.w, h: this.box.h }); }
 			for (const b of this.bars) {
-				const bin = whole || CR.A.regionRaw(b.rx, b.ry, b.rw, b.rh);
+				const bin = whole || CR.A.regionRaw(b.cx, b.cy, b.cw, b.ch);
 				if (!bin) { this.fails++; return false; }
-				const sw = whole ? this.box.w : b.rw, ox = whole ? b.rx - this.box.x : 0, oy = whole ? b.ry - this.box.y : 0;
+				if (!whole) { pix.push({ bin, x: b.cx, y: b.cy, w: b.cw, h: b.ch }); }
+				const sw = whole ? this.box.w : b.cw, gx = whole ? this.box.x : b.cx, gy = whole ? this.box.y : b.cy;
+				const oy = b.ry - gy;
 				for (let c = 0; c < b.cols.length; c++) {
-					const x0 = b.cols[c][0] - b.rx + ox, x1 = b.cols[c][1] - b.rx + ox;
-					let sum = 0, wh = 0;
+					const x0 = b.cols[c][0] - gx, x1 = b.cols[c][1] - gx;
+					let sum = 0, wh = 0, cr = 0, cg = 0, cb = 0, cn = 0;
 					for (let r = 0; r < b.rh; r++) {
 						let i = ((r + oy) * sw + x0) * 4;
 						for (let x = x0; x < x1; x++, i += 4) {
 							const bl = bin.charCodeAt(i), g = bin.charCodeAt(i + 1), rd = bin.charCodeAt(i + 2);
 							sum += bl + g + rd;
+							if (bl + g + rd > COLOUR_MIN) { cr += rd; cg += g; cb += bl; cn++; }
 							if (bl >= WHITE && g >= WHITE && rd >= WHITE) { wh++; }
 						}
 					}
 					lum[b.first + c] = sum / (3 * (x1 - x0) * b.rh);
 					white[b.first + c] = wh;
+					const ci = b.first + c;
+					coln[ci] = cn;
+					if (cn) { col[3 * ci] = cr / cn; col[3 * ci + 1] = cg / cn; col[3 * ci + 2] = cb / cn; }
 				}
 			}
 			const c1 = clock();
@@ -104,7 +122,8 @@
 			for (let i = 0; i < n; i++) { if (lum[i] > top) { top = lum[i]; } }
 			this.black = top < FLOOR ? this.black + 1 : 0;      // reads in a row with every slot near black
 			const prev = this.samples.length ? this.samples[this.samples.length - 1] : null;
-			this.samples.push({ t, lum, white });
+			this.samples.push({ t, lum, white, col, coln });
+			this.pix = pix;                                     // the newest look's pictures, for px()
 			while (this.samples.length && t - this.samples[0].t > KEEP) { this.samples.shift(); }
 			// A sweep = the lit ability icons go dark TOGETHER. Counting slots (not their middle value) keeps it working when most
 			// abilities are already cooling. Only slots that hold an ability are counted: items never darken and would hide a sweep.
@@ -172,6 +191,14 @@
 			this.times.push([t, c1 - c0, clock() - c0]);
 			if (this.times.length > 120) { this.times.shift(); }
 			return true;
+		}
+		// a pixel of the newest look, in game-window pixels: [r, g, b], or null outside what was captured
+		px(x, y) {
+			for (const p of this.pix || []) {
+				const X = x - p.x, Y = y - p.y;
+				if (X >= 0 && Y >= 0 && X < p.w && Y < p.h) { const i = (Y * p.w + X) * 4; return [p.bin.charCodeAt(i + 2), p.bin.charCodeAt(i + 1), p.bin.charCodeAt(i)]; }
+			}
+			return null;
 		}
 		// Which slot shows a NEW countdown number since just before the sweep.
 		//  - only a slot that holds an ability: an item's stack count (arrows) changes too and would fake one;

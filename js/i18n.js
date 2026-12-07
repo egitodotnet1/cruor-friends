@@ -3,7 +3,7 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.2.1";
+	CR.VERSION = "0.3.0";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",
@@ -13,6 +13,9 @@
 		"Predict ON": "Previsão LIGADA", "Predict OFF": "Previsão DESLIGADA",
 		"Hotkey: Alt+1 with the mouse over one of your marked bars switches predict on or off.":
 			"Atalho: Alt+1 com o mouse sobre uma das suas barras marcadas liga ou desliga a previsão.",
+		"predict: cannot find your action bar on screen (is it hidden or covered?)": "previsão: não encontro sua barra de ação na tela (está escondida ou coberta?)",
+		"predict: your marked bars are not where the action bar is; reading the one found on screen": "previsão: suas barras marcadas não estão onde está a barra de ação; lendo a que achei na tela",
+		"{0} of {1} slots on your bar are not known: take its picture again out of combat (My bars)": "{0} de {1} espaços da sua barra não são conhecidos: tire a foto dela de novo fora de combate (Minhas barras)",
 		"Play": "Jogar", "Rotations": "Rotações", "My bars": "Minhas barras", "Look": "Visual", "Help": "Ajuda",
 		"All": "Todas", "Magic": "Magia", "Ranged": "Distância", "Melee": "Corpo a corpo", "Other": "Outras", "Mine": "Minhas",
 		"standing by": "aguardando", "open this page inside Alt1": "abra esta página dentro do Alt1", "mark your action bar (My bars)": "marque sua barra de ação (Minhas barras)",
