@@ -68,31 +68,69 @@
 			for (let k = 0; k < m.ox.length; k++) { const p = (m.oy[k] * S + m.ox[k]) * 3; v[3 * k] = a[p]; v[3 * k + 1] = a[p + 1]; v[3 * k + 2] = a[p + 2]; }
 			return unit(v);
 		});
-		const t = { T, m };
+		// 0.3.2: the same numbers, also as one Float64 matrix (a picture a row) for the matcher's inner loop (~20 % faster)
+		const L = m.ox.length * 3, flat = new Float64Array(T.length * L);
+		T.forEach((a, i) => { for (let k = 0; k < L; k++) { flat[i * L + k] = a[k]; } });
+		const NS = (2 * SHIFT + 1) * (2 * SHIFT + 1);
+		// 0.3.3: the matcher's work arrays, made once per icon size (a 1.1 MB array a slot was being made and thrown away every call)
+		const t = { T, m, flat, work: { bufs: new Float64Array(NS * L), buf: new Float32Array(L), sc: new Float64Array(NS), best: new Float32Array(T.length) } };
 		tplCache.set(S, t);
 		return t;
 	}
+	// the (S + 6) x (S + 6) window round a slot, read once into one array (0.3.1: one px() call per pixel, not one per pixel per shift);
+	// a pixel outside what was captured is -1
+	function grab(px, x0, y0, W) {
+		const w = new Int16Array(W * W * 3);
+		for (let y = 0; y < W; y++) {
+			for (let x = 0; x < W; x++) {
+				const p = px(x0 + x, y0 + y), o = (y * W + x) * 3;
+				if (p) { w[o] = p[0]; w[o + 1] = p[1]; w[o + 2] = p[2]; } else { w[o] = -1; }
+			}
+		}
+		return w;
+	}
+	// the window's pixels for one shift into buf (false when a compared pixel was not captured)
+	function fill(win, W, dx, dy, m, buf) {
+		for (let k = 0; k < m.ox.length; k++) {
+			const o = ((dy + SHIFT + m.oy[k]) * W + dx + SHIFT + m.ox[k]) * 3;
+			if (win[o] < 0) { return false; }
+			buf[3 * k] = win[o]; buf[3 * k + 1] = win[o + 1]; buf[3 * k + 2] = win[o + 2];
+		}
+		return true;
+	}
 	// the slot whose icon's top-left corner is (sx, sy), S px: { id, score, margin, shift } (id null when not sure)
 	function matchSlot(px, sx, sy, S) {
-		const { T, m } = templates(S), n = T.length, best = new Float32Array(n).fill(-2), buf = new Float32Array(m.ox.length * 3);
-		let top = -2, tsh = [0, 0];
+		const { T, m, flat, work } = templates(S), n = T.length, best = work.best.fill(-2), buf = work.buf;
+		const W = S + 2 * SHIFT, win = grab(px, sx - SHIFT, sy - SHIFT, W), L = buf.length;
+		// every shift's unit vector first, then each picture against several shifts at a time (0.3.2: the same sums in the same order,
+		// the picture's numbers loaded once for several shifts)
+		const bufs = work.bufs, sh = [];
 		for (let dy = -SHIFT; dy <= SHIFT; dy++) {
 			for (let dx = -SHIFT; dx <= SHIFT; dx++) {
-				let okp = true;
-				for (let k = 0; k < m.ox.length; k++) {
-					const p = px(sx + dx + m.ox[k], sy + dy + m.oy[k]);
-					if (!p) { okp = false; break; }
-					buf[3 * k] = p[0]; buf[3 * k + 1] = p[1]; buf[3 * k + 2] = p[2];
-				}
-				if (!okp) { continue; }
+				if (!fill(win, W, dx, dy, m, buf)) { continue; }
 				unit(buf);
-				for (let i = 0; i < n; i++) {
-					const a = T[i];
-					let s = 0;
-					for (let k = 0; k < buf.length; k++) { s += a[k] * buf[k]; }
-					if (s > best[i]) { best[i] = s; }
-					if (s > top) { top = s; tsh = [dx, dy]; }
+				bufs.set(buf, sh.length * L);
+				sh.push([dx, dy]);
+			}
+		}
+		let top = -2, tsh = [0, 0];
+		const ns = sh.length, sc = work.sc;
+		for (let i = 0; i < n; i++) {
+			const o = i * L;
+			let j = 0;
+			for (; j + 6 < ns; j += 7) {                                       // seven shifts at a time (0.3.3: 49 = 7 x 7, ~10 % faster than four)
+				const b0 = j * L, b1 = b0 + L, b2 = b1 + L, b3 = b2 + L, b4 = b3 + L, b5 = b4 + L, b6 = b5 + L;
+				let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0;
+				for (let k = 0; k < L; k++) {
+					const v = flat[o + k];
+					s0 += v * bufs[b0 + k]; s1 += v * bufs[b1 + k]; s2 += v * bufs[b2 + k]; s3 += v * bufs[b3 + k]; s4 += v * bufs[b4 + k]; s5 += v * bufs[b5 + k]; s6 += v * bufs[b6 + k];
 				}
+				sc[j] = s0; sc[j + 1] = s1; sc[j + 2] = s2; sc[j + 3] = s3; sc[j + 4] = s4; sc[j + 5] = s5; sc[j + 6] = s6;
+			}
+			for (; j < ns; j++) { const bo = j * L; let s0 = 0; for (let k = 0; k < L; k++) { s0 += flat[o + k] * bufs[bo + k]; } sc[j] = s0; }
+			for (j = 0; j < ns; j++) {
+				if (sc[j] > best[i]) { best[i] = sc[j]; }
+				if (sc[j] > top) { top = sc[j]; tsh = sh[j]; }
 			}
 		}
 		if (top < -1) { return { id: null, score: 0, margin: 0, shift: [0, 0] }; }
@@ -194,5 +232,5 @@
 		if (!patchCache.has(k)) { const a = art(i, S); patchCache.set(k, patchLuma((x, y) => { const p = (y * S + x) * 3; return [a[p], a[p + 1], a[p + 2]]; }, S)); }
 		return patchCache.get(k);
 	}
-	CR.icons = { matchSlot, countdown, artLum, artPatch, patchLuma, iconOf, COUNTDOWN_MIN_PX, has: () => ART.icons.length > 0 };
+	CR.icons = { warm: (S) => { templates(S); }, matchSlot, countdown, artLum, artPatch, patchLuma, iconOf, COUNTDOWN_MIN_PX, has: () => ART.icons.length > 0 };
 })();

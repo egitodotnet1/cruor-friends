@@ -164,7 +164,11 @@
 	// which brightness the lit check uses: "cruor" = CRUOR's own patch + luma (default; LIT_MIN / DIP_MIN were tuned on it), "reader" =
 	// reader.js's looked-at box, mean of r + g + b (0.3.0's first port). Set CR.LIT_PATCH before predict starts to switch (A/B tests).
 	const litPatch = () => (CR.LIT_PATCH === "reader" ? "reader" : "cruor");
-	const READ_EVERY = 3.0;                                    // = cruor_icons.PERIOD_S: the bars are read by picture every 3 s
+	// 0.3.1 (the tester: reading all 28 slots in one look froze the page 256-520 ms, right when the next press was due): the bars are read
+	// by picture a few slots a look, in turn, on clean looks only (CRUOR reads the whole frame every 3 s in its own thread; Alt1's page has
+	// one thread). Each slot is still filed only on two same reads in a row.
+	const READ_EVERY = 3.0, READ_CAP_MS = 40;                  // = cruor_icons.PERIOD_S; a look's picture time stays under READ_CAP_MS                  // = cruor_icons.PERIOD_S; the time a look may spend reading pictures
+	const msNow = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 	const ADR_KEEP = 5.0;                                      // a failed adrenaline read keeps the last good one this long, then 0 (no guess)
 	// = the book's hold_s (a just-pressed basic is out of the next press for 1 s, everything else 2.5 s)
 	const HOLD_BOOK = { magic_basic: 1.0, melee_basic: 1.0, ranged_basic: 1.0, snap_shot: 1.0, bombardment: 1.0 };
@@ -223,9 +227,11 @@
 			this.bars = bars || []; this.slots = [];
 			this.bars.forEach((b, bi) => b.slots.forEach((s, c) => this.slots.push({ bar: bi, col: c, ab: s.ab || null, key: s.key || "", pic: s.pic || null, rect: CR.slotRect(b, c) })));
 			this.peak = new Float32Array(this.slots.length); this.wpk = new Int16Array(this.slots.length);
+			// the pictures at this icon size are prepared here, once, not inside a look (the first look of 0.3.1's timing test spent 66 ms on it)
+			if (CR.icons && CR.icons.has()) { for (const S of new Set(this.bars.map((b) => b.size))) { CR.icons.warm(S); } }
 			this.pressed = {}; this.sticky = null; this.last = null; this.lastOk = -1e9; this.adrHist = []; this.chan = null; this.decKey = null;
 			this.act = { adr: -1e9, life: -1e9, digits: -1e9 }; this.prevAdr = null; this.prevLife = null;
-			this.pend = new Map(); this.readT = -1e9; this.adrGood = null; this.lh = [];
+			this.pend = new Map(); this.snap = null; this.snapT = -1e9; this.matchMs = 0; this.slotCost = []; this.adrGood = null; this.lh = [];
 			// the style bar = the marked bar with the most combat abilities (CRUOR's row 2, weapon-linked on his PC); its contents per style
 			let best = this.bars.length ? 0 : -1, bestN = 0;              // none set (bars found on screen, not recognised yet): the first
 			this.bars.forEach((b, bi) => { const n = b.slots.filter((s) => { const a = s.ab && CR.ability(s.ab); return a && PRIORITY[a.style]; }).length; if (n > bestN) { bestN = n; best = bi; } });
@@ -254,6 +260,14 @@
 		activity(reader, now) {
 			const firm = Math.max(reader.lastSweep, this.act.adr, this.act.life);
 			return now - firm <= 30 ? Math.max(firm, this.act.digits) : firm;
+		}
+		// 0.3.1: what the buff bar shows (buffs.js = CRUOR's buffs.py), into CRUOR's SUPER_STATE fields: "bbf" = Balance by Force on,
+		// "death_swiftness" = Death's Swiftness on (compute :784, :795). Unknown (bar not found) = the defaults (off), as CRUOR without a frame.
+		// Not read yet: Perfect Equilibrium stacks (pe), effect ends (effects), the worn necklace's want (eof_want), the light Revolution.
+		setBuffs(b) { this.buffs = b || null; }
+		superState(due) {
+			const b = this.buffs || {};
+			return { bbf: b.balance_by_force === true, death_swiftness: b.death_swiftness === true, fire0: due };
 		}
 		// the reader saw a sweep (an ability used): the tick grid learns it; a channel is cut by a press after it began
 		onSweep(ts) {
@@ -309,7 +323,7 @@
 				this.slots[i].ab = m ? m.abs[this.slots[i].col] || null : null;    // no map for this style: nothing of the old style stays
 				this.peak[i] = s.lum[i]; this.wpk[i] = s.white[i];                  // = CRUOR's tick clock: a style flip resets each slot's brightest
 			}
-			this.style = style; this.sig = sig; this.sticky = null; this.last = null; this.flips++; this.flipT = now; this.pend.clear();
+			this.style = style; this.sig = sig; this.sticky = null; this.last = null; this.flips++; this.flipT = now; this.pend.clear(); this.snap = null;
 		}
 		// cruor_icons.Matcher.read_row: what each slot of one bar shows, by picture (null = not sure)
 		readBar(bi, reader) {
@@ -318,24 +332,66 @@
 			for (const sl of this.slots) { if (sl.bar === bi) { out[sl.col] = CR.icons.matchSlot(px, sl.rect[0], sl.rect[1], sl.rect[2]).id; } }
 			return out;
 		}
-		// = cruor_icons.Recognizer.observe: every READ_EVERY s, on a clean look (no global cooldown running), every slot of every bar is read
-		// by picture; a name is filed when two reads in a row agree; a slot read as nothing keeps what it had. Unknown, dark and cooling
-		// slots are simply read again next time.
+		// = cruor_icons.start + Recognizer.observe (cruor_icons.py:436-459, :310-372): every PERIOD_S = 3 s one picture of the bars is read
+		// (CRUOR: the tick clock's last frame, any phase of the global cooldown; "clean" there = no overlay in it, which every Alt1 look
+		// already is). One look's pixels of every slot are kept as a SNAPSHOT on a fixed 3 s beat and matched over the next looks within a
+		// time cap (Alt1's page has one thread); as each slot is read, CRUOR's rule is applied to it: read as nothing, or as what is filed ->
+		// its pending name is dropped; first sight -> pending; the same name on the next snapshot -> filed. Unknown, dark and cooling slots
+		// are simply read again next round. A beat that comes while a round is still running is skipped (never read late).
 		identify(reader, now) {
-			if (!CR.icons || !CR.icons.has() || !reader.px || now - this.readT < READ_EVERY) { return; }
-			if (reader.lastSweep > -1e8 && now - reader.lastSweep < GCD + 0.15) { return; }
-			this.readT = now;
-			const px = (x, y) => reader.px(x, y);
-			this.slots.forEach((sl, i) => {
-				const id = CR.icons.matchSlot(px, sl.rect[0], sl.rect[1], sl.rect[2]).id;
-				if (!id || sl.ab === id) { this.pend.delete(i); return; }
-				if (this.pend.get(i) !== id) { this.pend.set(i, id); return; }
-				this.pend.delete(i);
-				for (const o of this.slots) { if (o !== sl && o.bar === sl.bar && o.ab === id) { o.ab = null; } }   // an ability sits in one slot of a bar
-				sl.ab = id; this.peak[i] = 0;
-				if (sl.bar === this.main) { const m = this.maps.find((x) => x.style === this.style); if (m) { m.abs[sl.col] = id; } }
-				if (this.onFile) { this.onFile(sl.bar, sl.col, this.style, id); }
-			});
+			this.matchMs = 0;
+			if (!CR.icons || !CR.icons.has() || !reader.pix || !this.slots.length) { return; }
+			// the snapshots keep a fixed 3 s beat from the first one (CRUOR's reader runs on its own 3 s timer), so a slow round or uneven
+			// looks do not let the beat drift (0.3.3: a drifting beat read hurricane's slot on the frames where its countdown hid it)
+			if (this.snapT < -1e8) { this.snapT = now + READ_EVERY; }                 // = cruor_icons: the first read one period after the start
+			// every beat takes its picture, as CRUOR's timer does; a round still running then is closed: its slots not read yet (mostly the ones
+			// already filed: a round reads pending and unknown slots first) wait for this new picture
+			if (now >= this.snapT - 0.001) {
+				const pix = reader.pix;                                              // that look's pictures (they are never changed after)
+				// 0.3.3: the order a round reads its slots in: a slot with a pending name first (its second read files it), then the
+				// slots with nothing known, then the rest. Every slot is still read once a round, from the same picture.
+				const order = this.slots.map((_sl, i) => i).sort((i, j) => this.rank(i) - this.rank(j) || i - j);
+				this.snap = { px: (x, y) => { for (const q of pix) { const X = x - q.x, Y = y - q.y; if (X >= 0 && Y >= 0 && X < q.w && Y < q.h) { const i = (Y * q.w + X) * 4; return [q.bin.charCodeAt(i + 2), q.bin.charCodeAt(i + 1), q.bin.charCodeAt(i)]; } } return null; },
+					order, next: 0, style: this.style };
+				this.snapT += READ_EVERY;
+			}
+			const sn = this.snap;
+			if (!sn) { return; }
+			if (sn.style !== this.style) { this.snap = null; return; }               // the bar flipped meanwhile: that picture is another bar's
+			// 0.3.3 (the coordinator's runs: 71-82 ms worst, on the 80 ms edge): a slot is started only when the time spent this look plus
+			// what a slot has been costing stays under the cap; one slot a look always
+			const sc = this.slotCost.slice().sort((a, b) => a - b), t0 = msNow(), cost = sc.length ? 1.25 * sc[sc.length >> 1] : 10;   // a slot: 1.25 x the middle of the last 8
+			for (let k = 0; sn.next < sn.order.length; k++) {
+				if (k && msNow() - t0 + cost > READ_CAP_MS) { break; }
+				const i = sn.order[sn.next], sl = this.slots[i], t1 = msNow();
+				const id = CR.icons.matchSlot(sn.px, sl.rect[0], sl.rect[1], sl.rect[2]).id;
+				this.slotCost.push(msNow() - t1);
+				if (this.slotCost.length > 8) { this.slotCost.shift(); }
+				sn.next++;
+				this.observeSlot(i, id);
+			}
+			this.matchMs = msNow() - t0;
+			if (sn.next >= sn.order.length) { this.snap = null; }
+		}
+		rank(i) { return this.pend.has(i) ? 0 : (this.slots[i].ab ? 2 : 1); }
+		// = Recognizer.observe's per-slot rule (cruor_icons.py:337-365) on one slot's read (id = the name read, or null), applied as soon
+		// as that slot of the round is read
+		observeSlot(i, id) {
+			const sl = this.slots[i];
+			// the "foreign" rule (cruor_icons.py:342-345): an ability of another style's bar only is never filed on the style bar under this
+			// style. STAND-IN: CRUOR builds "another style's bar" from his hand-made maps (_file_maps); here, from the maps learned per style
+			let foreign = false;
+			if (id && sl.bar === this.main) {
+				const own = ((this.maps.find((x) => x.style === this.style) || {}).abs) || [];
+				foreign = !own.includes(id) && this.maps.some((m) => m.style !== this.style && m.abs.includes(id));
+			}
+			if (!id || sl.ab === id || foreign) { this.pend.delete(i); return; }
+			if (this.pend.get(i) !== id) { this.pend.set(i, id); return; }
+			this.pend.delete(i);
+			for (const o of this.slots) { if (o !== sl && o.bar === sl.bar && o.ab === id) { o.ab = null; } }   // an ability sits in one slot of a bar
+			sl.ab = id; this.peak[i] = 0;
+			if (sl.bar === this.main) { const m = this.maps.find((x) => x.style === this.style); if (m) { m.abs[sl.col] = id; } }
+			if (this.onFile) { this.onFile(sl.bar, sl.col, this.style, id); }
 		}
 		// slots that show an icon but hold no known ability (the panel asks for a retake out of combat)
 		unknown(reader) {
@@ -455,7 +511,8 @@
 				return lit[i] ? null : "its slot is dark";
 			};
 			const ready = (nm, k) => whyNot(nm, k) === null;
-			let names = pick(style, ready, adr, { n: 5 });
+			const sup = this.superState(due);
+			let names = pick(style, ready, adr, { n: 5, sup });
 			if (!names.length) { return this.hold(now, due); }
 			// the gold stays until pressed (or it can no longer be pressed). A press since it became gold also ends the hold: a basic or a
 			// special shows no countdown number, so which one was pressed is not always known.
@@ -464,13 +521,13 @@
 			let heldSince = null;
 			if (sk && sk.style === style && sk.name !== names[0]) {
 				let held = [];
-				if (ready(sk.name, 0) && adr >= (need[sk.name] || 0)) { held = pick(style, ready, adr, { n: 5, first: sk.name }); }
+				if (ready(sk.name, 0) && adr >= (need[sk.name] || 0)) { held = pick(style, ready, adr, { n: 5, first: sk.name, sup }); }
 				if (held.length && rule7(sk.name, names[0], adr, need)) { held = []; }
 				if (held.length) { names = held; heldSince = sk.t; }
 			}
 			if (!sk || sk.style !== style || sk.name !== names[0]) { this.sticky = { style, name: names[0], t: now }; }
 			const ults = ULTS[style] || [];
-			const altN = pick(style, ready, adr, { n: 1, exclude: ults.includes(names[0]) ? ults.slice() : [names[0]] })[0] || null;
+			const altN = pick(style, ready, adr, { n: 1, sup, exclude: ults.includes(names[0]) ? ults.slice() : [names[0]] })[0] || null;
 			const stepOf = (nm, i) => {
 				const id = idOf(nm), si = this.slotFor(id), s = si >= 0 ? this.slots[si] : null, a = CR.ability(id);
 				return { name: a ? CR.abilityName(a, this.lang()) : nm, cname: nm, kind: "ab", ab: id, rect: s ? s.rect : null, key: s ? s.key : "", pic: s ? s.pic : null,
@@ -510,7 +567,7 @@
 				if (e[0] === names[0] || passed.length >= 3) { break; }
 				const nd = Number(e[1]);
 				let why = adr < nd ? `bar ${Math.round(adr)} < ${Math.round(nd)}` : whyNot(e[0], 0);
-				if (why == null && e[2] && !wantOk(blankSup(), e[2], (x) => whyNot(x, 0) == null, adr, new Set(), 0)) { why = `condition ${e[2]}`; }
+				if (why == null && e[2] && !wantOk(Object.assign(blankSup(), this.superState(due)), e[2], (x) => whyNot(x, 0) == null, adr, new Set(), 0)) { why = `condition ${e[2]}`; }
 				passed.push({ name: e[0], why: why || "its pay-off cannot come right after it" });
 			}
 			const rec = { t: Math.round(now * 1000) / 1000, at: clock(now) + "." + pad2(Math.floor((now % 1) * 1000), 3), style, adr: Math.round(adr * 10) / 10, gold: names[0],

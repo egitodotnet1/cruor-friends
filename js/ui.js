@@ -33,6 +33,7 @@
 	const predictor = new CR.Predictor({ lang: () => lang(), onDecision: (rec) => logDecision(rec), onFile: (bi, c, style, id) => fileSlot(bi, c, id) });
 	const adren = new CR.Adren();                                // 0.2.1: the adrenaline bar, found near the marked bars
 	const life = new CR.Life();                                  // 0.3.0: the life bar (the blue rings), found the same way
+	const buffs = CR.Buffs ? new CR.Buffs() : null;             // 0.3.1: the buff bar (Balance by Force, Death's Swiftness), once a second
 	let adrT = -1e9, adrV = null, lifeV = null;
 	let predictBars = "";
 	// 0.3.0: the action bar as the screen shows it. hud = what hud.js found; liveBars = the bars predict reads when the marked ones do not
@@ -135,6 +136,8 @@
 			adrT = now;
 			adrV = adren.read(barsNow(), now); lifeV = life.read(barsNow(), now);
 			predictor.noteAdr(adrV, now); predictor.noteLife(lifeV, now);
+			const sz = A.size();
+			if (buffs && sz.w) { predictor.setBuffs(buffs.read((x, y, w, h) => A.capture(x, y, w, h), sz.w, sz.h, now)); }
 		}
 		const s = predictor.state(reader, now, adrV, lifeV);
 		const ad = adrV == null ? T("adrenaline not found") : (adrV > 100 ? T("adrenaline 100+%") : T("adrenaline {0}%", Math.round(adrV)));
