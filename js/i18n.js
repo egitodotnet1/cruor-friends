@@ -3,7 +3,7 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.4.1";
+	CR.VERSION = "0.4.2";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",

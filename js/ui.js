@@ -96,7 +96,7 @@
 		if (!img) { return; }
 		const px = (x, y) => { const i = (y * img.width + x) * 4; return [img.data[i], img.data[i + 1], img.data[i + 2]]; };
 		const ks = Array.from(new Set([st.data.bars.length ? st.data.bars[0].size / 34 : 1, 1]));
-		hud = CR.findHud(px, img.width, img.height, ks);
+		hud = CR.findHud(px, img.width, img.height, ks, st.data.bars);           // 0.4.2: the marked bars' own spot first
 		if (!hud) { hudMsg = liveBars ? liveBars.mode : "none"; return; }
 		if (CR.hudMatches(st.data.bars, hud)) { if (liveBars) { liveBars = null; predictBars = ""; } hudMsg = ""; return; }
 		if (liveBars && liveBars.foundAt === `${hud.main.x},${hud.main.y}`) { hudMsg = liveBars.mode; return; }
