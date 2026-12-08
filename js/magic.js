@@ -38,13 +38,29 @@
 		const inSun = on(s, "sunshine");
 		const inNi = on(s, "ni");
 
+		// Helper: Runic Charge (off-GCD) pairing — always evaluated so RC shows during build & inside Sunshine too.
+		const withRc = (res) => {
+			if (!res.rc && has(s, "runic_charge")) {
+				if (!inSun && typeof sunCd === "number" && sunCd > 0 && sunCd <= KEEP_RC_S) {
+					res.rc = { keep: true, why: "RC keep for Sunshine" };
+				} else if (has(s, "greater_sonic_wave") && ((has(s, "greater_sunshine") && adr < FULL) || (has(s, "tsunami") && adr < tsunamiNeed) || (has(s, "omnipower") && adr < NEED.omnipower))) {
+					res.rc = { with: "greater_sonic_wave", why: "RC + Sonic Wave" };
+				} else if (has(s, "greater_concentrated_blast") && (inSun || (has(s, "wild_magic") && adr >= NEED.wild_magic) || (has(s, "omnipower") && adr >= NEED.omnipower))) {
+					res.rc = { with: "greater_concentrated_blast", why: "RC + GConc" };
+				} else if (has(s, "dragon_breath")) {
+					res.rc = { with: "dragon_breath", why: "RC + Dragon Breath" };
+				}
+			}
+			return res;
+		};
+
 		// W1 / W1b: Always open the 30s window at full bar BEFORE W6 (GConc) or W8 (overflow) can steal it.
 		if (!inSun && adr >= FULL) {
 			if (!inNi && has(s, "natural_instinct") && has(s, "greater_sunshine")) {
-				return Object.assign(out, { pick: "natural_instinct", why: "W1", hint: "NI → Sunshine" });
+				return withRc(Object.assign(out, { pick: "natural_instinct", why: "W1", hint: "NI → Sunshine" }));
 			}
 			if (has(s, "greater_sunshine")) {
-				return Object.assign(out, { pick: "greater_sunshine", why: "W1b", hint: inNi ? "Sunshine (NI active)" : "Sunshine" });
+				return withRc(Object.assign(out, { pick: "greater_sunshine", why: "W1b", hint: inNi ? "Sunshine (NI active)" : "Sunshine" }));
 			}
 		}
 
@@ -53,7 +69,7 @@
 			for (const id of SPENDERS) { out.exclude.push(id); }
 			out.why = "W3";
 			out.hint = "NI → build for Sunshine";
-			return out;
+			return withRc(out);
 		}
 
 		// W2: Hold Natural Instinct when Sunshine is > 12 s away (unless holding pushes NI past the next-but-one Sunshine).
@@ -64,48 +80,73 @@
 			}
 		}
 
+		// W_BUILD (pre-Sunshine): Sunshine is READY off cooldown and bar < 94% -> pure builders only (no spenders draining adren).
+		const buildingForSun = !inSun && has(s, "greater_sunshine") && adr < FULL;
+		if (buildingForSun) {
+			for (const id of SPENDERS) { if (!out.exclude.includes(id)) { out.exclude.push(id); } }
+			if (!out.why) { out.why = "W_BUILD"; }
+			out.hint = "Build adren → Sunshine";
+		}
+
 		// W4: Inside Sunshine (x1.5 direct & crit damage; DoTs are NOT boosted by Sunshine).
+		// Tumeken's Resplendence + FSoA + Legatus EoF (wand spec replaced with Legatus EoF).
 		if (inSun) {
 			const hasBoosted = MAGIC_BOOSTED.some((id) => has(s, id));
 			if (hasBoosted) {
 				for (const d of MAGIC_DOTS) { out.exclude.push(d); }
 			}
 			if (has(s, "tsunami") && adr >= tsunamiNeed && !on(s, "tsunamiCrit")) {
-				return Object.assign(out, { pick: "tsunami", why: "W4", hint: "Sun: Tsunami crit-adren" });
+				return withRc(Object.assign(out, { pick: "tsunami", why: "W4", hint: "Sun: Tsunami crit-adren" }));
 			}
 			if (has(s, "wspec") && adr >= NEED.wspec && !on(s, "instability")) {
-				return Object.assign(out, { pick: "wspec", why: "W4", hint: "Sun: FSoA Instability" });
+				return withRc(Object.assign(out, { pick: "wspec", why: "W4", hint: "Sun: FSoA Instability" }));
 			}
-			// Consume Channelled Might (+35% crit dmg) or GConc (+21% crit) on Omnipower / Wild Magic before starting another Asphyxiate channel
+			// W_BUILD (inside Sunshine): right after Sunshine cast, build cleanly to Tsunami (do not drain adren on thresholds/EoF before Tsunami).
+			if (!on(s, "tsunamiCrit") && has(s, "tsunami") && adr < tsunamiNeed) {
+				for (const id of ["asphyxiate", "wild_magic", "omnipower", "eof"]) {
+					if (!out.exclude.includes(id)) { out.exclude.push(id); }
+				}
+				out.why = "W_BUILD";
+				out.hint = "Sun: build → Tsunami";
+				return withRc(out);
+			}
+			// Consume Channelled Might (9s Tumeken crit dmg buff) or GConc (+21% crit) on Omnipower / Wild Magic / Legatus EoF
 			if ((s.gconcLast || on(s, "might")) && has(s, "omnipower") && adr >= NEED.omnipower) {
-				return Object.assign(out, { pick: "omnipower", why: "W5", hint: "Sun: Boosted Omnipower" });
+				return withRc(Object.assign(out, { pick: "omnipower", why: "W5", hint: "Sun: Boosted Omnipower" }));
 			}
 			if ((s.gconcLast || on(s, "might")) && has(s, "wild_magic") && adr >= NEED.wild_magic) {
-				return Object.assign(out, { pick: "wild_magic", why: "W5", hint: "Sun: Boosted Wild Magic" });
+				return withRc(Object.assign(out, { pick: "wild_magic", why: "W5", hint: "Sun: Boosted Wild Magic" }));
 			}
+			if ((s.gconcLast || on(s, "might")) && has(s, "eof") && adr >= NEED.eof && (on(s, "tsunamiCrit") || on(s, "instability") || adr >= 60)) {
+				return withRc(Object.assign(out, { pick: "eof", why: "W5", hint: "Sun: Boosted Legatus EoF" }));
+			}
+			// Tumeken's Resplendence priority: push Asphyxiate early after Sun + Tsunami + FSoA spec to trigger 9s Channelled Might
 			if (has(s, "asphyxiate") && adr >= NEED.asphyxiate) {
-				return Object.assign(out, { pick: "asphyxiate", why: "W4", hint: "Sun: Asphyxiate" });
+				return withRc(Object.assign(out, { pick: "asphyxiate", why: "W4", hint: "Sun: Asphyxiate (Tumeken)" }));
 			}
 			if (has(s, "omnipower") && adr >= NEED.omnipower) {
-				return Object.assign(out, { pick: "omnipower", why: "W4", hint: "Sun: Omnipower" });
+				return withRc(Object.assign(out, { pick: "omnipower", why: "W4", hint: "Sun: Omnipower" }));
 			}
 			if (has(s, "wild_magic") && adr >= NEED.wild_magic) {
-				return Object.assign(out, { pick: "wild_magic", why: "W4", hint: "Sun: Wild Magic" });
+				return withRc(Object.assign(out, { pick: "wild_magic", why: "W4", hint: "Sun: Wild Magic" }));
+			}
+			if (has(s, "eof") && adr >= NEED.eof) {
+				return withRc(Object.assign(out, { pick: "eof", why: "W4", hint: "Sun: Legatus EoF" }));
 			}
 		}
 
 		// W6: Never leave GConc idle more than 1 GCD.
 		if (has(s, "greater_concentrated_blast") && typeof s.gconcReadyFor === "number" && s.gconcReadyFor > GCD && !s.gconcLast) {
-			return Object.assign(out, { pick: "greater_concentrated_blast", why: "W6" });
+			return withRc(Object.assign(out, { pick: "greater_concentrated_blast", why: "W6" }));
 		}
 
-		// W5: Pair Wild Magic / Omnipower with GConc crit or Channelled Might (unless saving for imminent Sunshine).
-		if (s.gconcLast || on(s, "might")) {
+		// W5: Pair Wild Magic / Omnipower with GConc crit or Channelled Might (unless saving/building for Sunshine).
+		if (!buildingForSun && (s.gconcLast || on(s, "might"))) {
 			if (has(s, "omnipower") && adr >= NEED.omnipower && !(typeof sunCd === "number" && sunCd > 0 && sunCd <= ARRIVE_S)) {
-				return Object.assign(out, { pick: "omnipower", why: "W5" });
+				return withRc(Object.assign(out, { pick: "omnipower", why: "W5" }));
 			}
 			if (has(s, "wild_magic") && adr >= NEED.wild_magic && !(typeof sunCd === "number" && sunCd > 0 && sunCd <= ARRIVE_S && adr - NEED.wild_magic + GAIN * Math.floor(sunCd / GCD) < FULL)) {
-				return Object.assign(out, { pick: "wild_magic", why: "W5" });
+				return withRc(Object.assign(out, { pick: "wild_magic", why: "W5" }));
 			}
 		}
 
@@ -121,7 +162,7 @@
 			const t = Math.min(...soon), gain = GAIN * (inNi ? 2 : 1) * Math.floor(t / GCD);
 			for (const id of SPENDERS) {
 				const need = id === "tsunami" ? tsunamiNeed : (NEED[id] || 0);
-				if (adr - need + gain < FULL) { out.exclude.push(id); }
+				if (adr - need + gain < FULL && !out.exclude.includes(id)) { out.exclude.push(id); }
 			}
 			if (!out.why) { out.why = "W3"; }
 			out.hint = (typeof niCd === "number" && niCd <= t + 0.5 && has(s, "natural_instinct")) || (niCd === 0)
@@ -133,24 +174,12 @@
 		if (!out.pick && adr >= FULL && !soon.length && !inSun) {
 			for (const id of ["greater_sunshine", "tsunami", "wspec", "asphyxiate", "omnipower", "wild_magic", "eof"]) {
 				if (has(s, id) && !out.exclude.includes(id) && (id !== "tsunami" || adr >= tsunamiNeed)) {
-					return Object.assign(out, { pick: id, why: out.why || "W8" });
+					return withRc(Object.assign(out, { pick: id, why: out.why || "W8" }));
 				}
 			}
 		}
 
-		// RC: Runic Charge (off-GCD) pairing.
-		if (has(s, "runic_charge")) {
-			if (typeof sunCd === "number" && sunCd > 0 && sunCd <= KEEP_RC_S) {
-				out.rc = { keep: true, why: "RC keep for Sunshine" };
-			} else if (has(s, "greater_sonic_wave") && ((has(s, "greater_sunshine") && adr < FULL) || (has(s, "tsunami") && adr < tsunamiNeed) || (has(s, "omnipower") && adr < NEED.omnipower))) {
-				out.rc = { with: "greater_sonic_wave", why: "RC + Sonic Wave" };
-			} else if (has(s, "greater_concentrated_blast") && ((has(s, "wild_magic") && adr >= NEED.wild_magic) || (has(s, "omnipower") && adr >= NEED.omnipower))) {
-				out.rc = { with: "greater_concentrated_blast", why: "RC + GConc" };
-			} else if (has(s, "dragon_breath")) {
-				out.rc = { with: "dragon_breath", why: "RC + Dragon Breath" };
-			}
-		}
-		return out;
+		return withRc(out);
 	};
 
 	// Generalized 30s burst-window planner across Magic, Ranged, and Melee.
@@ -176,6 +205,13 @@
 				for (const id of ["deadshot", "snap_shot", "rapid_fire", "wspec", "eof", "imbue_shadows", "natural_instinct"]) { out.exclude.push(id); }
 				out.why = "W3";
 				out.hint = "NI → build for Death's Swiftness";
+				return out;
+			}
+			// W_BUILD (pre-DS): DS ready off CD and bar < 94% -> builders only so spenders never delay DS
+			if (!inDs && has(s, "greater_deaths_swiftness") && adr < FULL) {
+				for (const id of ["deadshot", "snap_shot", "rapid_fire", "wspec", "eof", "imbue_shadows", "natural_instinct"]) { out.exclude.push(id); }
+				out.why = "W_BUILD";
+				out.hint = "Build adren → Death's Swiftness";
 				return out;
 			}
 			if (has(s, "natural_instinct") && !inNi && typeof dsCd === "number" && dsCd > HOLD_NI_S) {
@@ -223,6 +259,13 @@
 				for (const id of ["overpower", "meteor_strike", "hurricane", "greater_flurry", "assault", "wspec", "eof", "natural_instinct"]) { out.exclude.push(id); }
 				out.why = "W3";
 				out.hint = "NI → build for Berserk";
+				return out;
+			}
+			// W_BUILD (pre-Zerk): Berserk ready off CD and bar < 94% -> builders only so spenders never delay Berserk
+			if (!inZerk && has(s, "berserk") && adr < FULL) {
+				for (const id of ["overpower", "meteor_strike", "hurricane", "greater_flurry", "assault", "wspec", "eof", "natural_instinct"]) { out.exclude.push(id); }
+				out.why = "W_BUILD";
+				out.hint = "Build adren → Berserk";
 				return out;
 			}
 			if (has(s, "natural_instinct") && !inNi && typeof zerkCd === "number" && zerkCd > HOLD_NI_S) {

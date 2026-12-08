@@ -163,16 +163,19 @@
 		P.setState(brain.following ? brain.state() : predictState());
 		// A look every `period` from start to start, not `period` after the look ended: a capture that waits for the game's next frame
 		// (Alt1's OpenGL capture) then no longer slows the pace twice. At least 15 ms stay free for the page itself.
-		const period = Math.max(110, Math.min(1000, A.interval()));
+		const period = Math.max(55, Math.min(1000, A.interval()));
 		loopT = setTimeout(loop, Math.max(15, period - (Date.now() - t0)));
 	}
 	// the predictor's state with its title in the player's language
 	function predictState() {
 		const now = CR.now();
-		if (now - adrT >= 0.3) {                                      // two small extra captures, about 3 a second
+		// 0.4.4: read adrenaline on every frame (tiny 3-row strip, <0.1 ms) so predict reacts to every tick/refund without 300 ms lag
+		adrV = adren.read(barsNow(), now);
+		predictor.noteAdr(adrV, now);
+		if (now - adrT >= 0.3) {                                      // life, buffs and stacks about 3 a second
 			adrT = now;
-			adrV = adren.read(barsNow(), now); lifeV = life.read(barsNow(), now);
-			predictor.noteAdr(adrV, now); predictor.noteLife(lifeV, now);
+			lifeV = life.read(barsNow(), now);
+			predictor.noteLife(lifeV, now);
 			const sz = A.size();
 			if (buffs && sz.w) { predictor.setBuffs(buffs.read((x, y, w, h) => A.capture(x, y, w, h), sz.w, sz.h, now)); }
 			if (stacks && buffs) { const g = stacks.read(buffs, (x, y, w, h) => A.capture(x, y, w, h), now); predictor.setSpells({ glacial: g, glacialRose: stacks.rose > -1e8 ? stacks.rose : null }); }
@@ -345,7 +348,7 @@
 			if (u && u.n) { out.push([false, T("{0} of {1} slots on your bar are not known: take its picture again out of combat (My bars)", u.n, u.of)]); }
 			// 0.3.8 (SONET's Felca runs: the FSOA special was never offered): Cruor has no picture of the special attacks or of Natural Instinct,
 			// so those slots are known only when set by hand
-			const noPic = ["wspec", "eof", "natural_instinct"].filter((id) => !predictor.slots.some((x) => x.ab === id));
+			const noPic = ["wspec", "eof", "natural_instinct", "runic_charge"].filter((id) => !predictor.slots.some((x) => x.ab === id));
 			if (predictor.style === "magic" && noPic.length) { out.push([false, T("Set by hand in My bars (Glacies has no picture of them): {0}", noPic.map((id) => abName(CR.ability(id))).join(", "))]); }
 		}
 		if (brain.following) {

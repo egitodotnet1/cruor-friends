@@ -91,9 +91,29 @@
 			const K = KINDS[this.kind];
 			if (!bars || !bars.length || !CR.A.canPixel()) { this.value = null; return null; }
 			if (this.track) {
-				const t = this.track, w = t.len + K.off, raw = CR.A.regionRaw(t.xl, t.y, w, 1);
-				const v = raw ? readTrack((x) => { const i = (x - t.xl) * 4; return [raw.charCodeAt(i + 2), raw.charCodeAt(i + 1), raw.charCodeAt(i)]; }, t, this.kind) : null;
-				if (v != null) { this.value = v; this.t = now; return v; }
+				// 0.4.4: read a 3-row strip (t.y-1 .. t.y+1) so a 1-px HUD shift or single-row glow/compression glitch never drops the read.
+				const t = this.track, w = t.len + K.off, yTop = Math.max(0, t.y - 1), hRow = t.y > 0 ? 3 : 2;
+				const raw = CR.A.regionRaw(t.xl, yTop, w, hRow);
+				if (raw) {
+					const readRow = (ry) => {
+						const rowOff = (ry - yTop) * w;
+						return readTrack((x) => { const i = (rowOff + (x - t.xl)) * 4; return [raw.charCodeAt(i + 2), raw.charCodeAt(i + 1), raw.charCodeAt(i)]; }, { xl: t.xl, y: ry, len: t.len }, this.kind);
+					};
+					const vals = [];
+					const v0 = readRow(t.y);
+					if (v0 != null) { vals.push([v0, t.y]); }
+					if (t.y > yTop) { const vu = readRow(t.y - 1); if (vu != null) { vals.push([vu, t.y - 1]); } }
+					if (t.y + 1 < yTop + hRow) { const vd = readRow(t.y + 1); if (vd != null) { vals.push([vd, t.y + 1]); } }
+					if (vals.length) {
+						let v = v0;
+						if (v == null) { v = vals[0][0]; t.y = vals[0][1]; }
+						else if (vals.length >= 3) {
+							const near = vals.map((x) => x[0]).filter((x) => Math.abs(x - v0) <= 3).sort((a, b) => a - b);
+							if (near.length === 3) { v = near[1]; }
+						}
+						this.value = v; this.t = now; return v;
+					}
+				}
 				this.track = null;
 			}
 			if (now - this.lastFind < 1.0) { this.value = null; return null; }

@@ -194,9 +194,9 @@
 	const NO_NUMBER_GOLD = new Set(["greater_concentrated_blast", "concentrated_blast"]);
 	// 0.4.1: the abilities Glacies has no picture of (ui.js asks for them by hand in My bars): their names come only from the player's hand
 	// tags and can never be read back from the screen
-	const NO_PICTURE = new Set(["wspec", "eof", "natural_instinct"]);
+	const NO_PICTURE = new Set(["wspec", "eof", "natural_instinct", "runic_charge"]);
 	const msNow = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
-	const ADR_KEEP = 5.0;                                      // a failed adrenaline read keeps the last good one this long, then 0 (no guess)
+	const ADR_KEEP = 1.8;                                      // a failed adrenaline read keeps the last good one 1 GCD, then 0 (no stale drift)
 	// = the book's hold_s (a just-pressed basic is out of the next press for 1 s, everything else 2.5 s)
 	const HOLD_BOOK = { magic_basic: 1.0, melee_basic: 1.0, ranged_basic: 1.0, snap_shot: 1.0, bombardment: 1.0 };
 	// = CRUOR's CHANNEL_TICKS after the book's update (Rapid Fire 8, Asphyxiate 7, Assault 7: the book re-read the wiki; CRUOR's own table had 5)
@@ -206,7 +206,7 @@
 		melee: ["devotion", "reflect", "barricade", "divert", "debilitate", "anticipation"], ranged: ["devotion", "reflect", "barricade", "divert", "debilitate", "anticipation"] };
 	const BIG_HITS = new Set(["greater death's swiftness", "deadshot", "rapid fire", "snipe", "overpower", "meteor strike", "berserk", "omnipower",
 		"greater sunshine", "tsunami", "weapon special", "eof special", "greater concentrated blast"]);
-	const HP_GUARD = 50, HP_FOOD = 30, RUNIC_ON = new Set(["dragon breath", "greater sonic wave"]), RUNIC_ULTS = new Set(["greater sunshine", "tsunami"]);
+	const HP_GUARD = 50, HP_FOOD = 30, RUNIC_ON = new Set(["dragon breath", "greater sonic wave", "greater concentrated blast"]), RUNIC_ULTS = new Set(["greater sunshine", "tsunami"]);
 	const pad2 = (x, n) => String(x).padStart(n || 2, "0");
 	const clock = (t) => { const d = new Date(t * 1000); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; };
 
