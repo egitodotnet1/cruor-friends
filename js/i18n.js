@@ -3,7 +3,7 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.3.4";
+	CR.VERSION = "0.3.5";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",
@@ -22,6 +22,9 @@
 		"predict: waiting for a fight (your bars moved on screen: Cruor follows them; mark them again in My bars to keep it)": "previsão: esperando uma luta (suas barras mudaram de lugar na tela: o Cruor as acompanha; marque de novo em Minhas barras para guardar)",
 		"Could not copy inside Alt1: use Save as a file.": "Não deu para copiar dentro do Alt1: use Salvar como arquivo.", "Save as a file": "Salvar como arquivo",
 		"Saved to your Downloads folder (or Alt1 asks where).": "Salvo na pasta Downloads (ou o Alt1 pergunta onde).", "the report and the predict log as a text file": "o relatório e o registro da previsão num arquivo de texto",
+		"Another game window? Open Cruor from the Alt1 toolbar of the game you play.": "Outra janela do jogo? Abra o Cruor pela barra do Alt1 do jogo que você joga.",
+		"Forget the names Cruor learned": "Esquecer os nomes que o Cruor aprendeu", "Learned names forgotten: Cruor reads your bars again by picture.": "Nomes esquecidos: o Cruor lê suas barras de novo pela imagem.",
+		"the abilities Cruor read on your bars by itself, for every bar and style": "as habilidades que o Cruor leu sozinho nas suas barras, em todas as barras e estilos",
 		"Play": "Jogar", "Rotations": "Rotações", "My bars": "Minhas barras", "Look": "Visual", "Help": "Ajuda",
 		"All": "Todas", "Magic": "Magia", "Ranged": "Distância", "Melee": "Corpo a corpo", "Other": "Outras", "Mine": "Minhas",
 		"standing by": "aguardando", "open this page inside Alt1": "abra esta página dentro do Alt1", "mark your action bar (My bars)": "marque sua barra de ação (Minhas barras)",

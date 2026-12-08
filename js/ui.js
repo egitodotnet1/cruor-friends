@@ -35,7 +35,7 @@
 	const life = new CR.Life();                                  // 0.3.0: the life bar (the blue rings), found the same way
 	const buffs = CR.Buffs ? new CR.Buffs() : null;             // 0.3.1: the buff bar (Balance by Force, Death's Swiftness), once a second
 	const stacks = CR.Stacks ? new CR.Stacks() : null;          // 0.3.4: Glacial Embrace stacks, inside the buff bar buffs.js found
-	let spellToast = null;
+	let spellToast = null, watchKey = "";
 	let adrT = -1e9, adrV = null, lifeV = null;
 	let predictBars = "";
 	// 0.3.0: the action bar as the screen shows it. hud = what hud.js found; liveBars = the bars predict reads when the marked ones do not
@@ -52,15 +52,24 @@
 	// = CRUOR's auto slot map: what the icon reader settled per slot, kept in this app's own storage (the marked bars are never changed)
 	const AUTO_KEY = "cruor.friends.auto";
 	const barKey = (b) => `${Math.round(b.x)},${Math.round(b.y)},${b.size}`;
+	// 0.3.5 (the GR replay: the found bar sat 1 px lower than on the day its names were stored, and they were lost): a stored bar within
+	// 3 px and of the same icon size is the same bar
+	function nearKey(a, b) {
+		const exact = barKey(b);
+		if (a[exact]) { return exact; }
+		for (const k of Object.keys(a)) { const [x, y, sz] = k.split(",").map(Number); if (sz === b.size && Math.abs(x - b.x) <= 3 && Math.abs(y - b.y) <= 3) { return k; } }
+		return exact;
+	}
 	function autoMap() { try { const a = JSON.parse(localStorage.getItem(AUTO_KEY) || "{}"); return a && typeof a === "object" && !Array.isArray(a) ? a : {}; } catch (e) { return {}; } }
 	// 0.3.4 (SONET's live run: a weapon-linked bar flipped and the slots of the old preset came back): kept per bar AND per combat style,
 	// as CRUOR's own auto map keeps a map per style. a[bar][style][col] = id
 	function fileSlot(bi, c, style, id) {
 		const b = barsNow()[bi];
 		if (!b) { return; }
-		const a = autoMap(), k = barKey(b), st = style || "_";
+		const a = autoMap(), k = nearKey(a, b), st = style || "_";
 		a[k] = a[k] && typeof a[k] === "object" ? a[k] : {};
 		a[k][st] = a[k][st] && typeof a[k][st] === "object" ? a[k][st] : {};
+		if (a[k][st][c] === id) { return; }                               // 0.3.5: nothing new, nothing written (SONET saw idle writes)
 		for (const col of Object.keys(a[k][st])) { if (a[k][st][col] === id) { delete a[k][st][col]; } }
 		a[k][st][c] = id;
 		try { localStorage.setItem(AUTO_KEY, JSON.stringify(a)); } catch (e) { /* storage full: kept for this session only */ }
@@ -69,7 +78,7 @@
 	function autoFor(bars) {
 		const a = autoMap(), out = {};
 		bars.forEach((b, i) => {
-			const m = a[barKey(b)];
+			const m = a[nearKey(a, b)];
 			if (!m || typeof m !== "object") { return; }
 			out[i] = {};
 			for (const [st, cols] of Object.entries(m)) { if (cols && typeof cols === "object") { out[i][st] = b.slots.map((_x, c) => cols[c] || null); } }
@@ -167,6 +176,9 @@
 			if (stacks && buffs) { const g = stacks.read(buffs, (x, y, w, h) => A.capture(x, y, w, h), now); predictor.setSpells({ glacial: g, glacialRose: stacks.rose > -1e8 ? stacks.rose : null }); }
 		}
 		const s = predictor.state(reader, now, adrV, lifeV);
+		// 0.3.5: every slot predict has named may name a press (the rest still count for the sweep)
+		const wf = predictor.slots.map((x) => (!x.ab ? 2 : (x.ab === "wspec" || x.ab === "eof" ? 2 : 1))), wk = wf.join("");
+		if (wk !== watchKey && wf.length === reader.slots.length) { watchKey = wk; reader.setWatch(wf); }
 		const ad = adrV == null ? T("adrenaline not found") : (adrV > 100 ? T("adrenaline 100+%") : T("adrenaline {0}%", Math.round(adrV)));
 		healthLine(now);
 		// a spell swap the bar has no slot for: the toast says which spell, once each time it changes
@@ -184,7 +196,24 @@
 		healthT = now;
 		const named = predictor.slots.filter((x) => x.ab).length, src = predictor.adrSrc || "zero";
 		const a = adrV != null ? T("adren: {0}% ok", Math.round(Math.min(100, adrV))) : (src === "kept" ? T("adren: not found (last value kept)") : T("adren: not found (counted as 0 %)"));
-		el.innerHTML = `<span class="${adrV != null ? "" : "bad"}">${a}</span> · ${T("bar: {0} of {1} slots named", named, predictor.slots.length)}`;
+		const other = otherClient();
+		el.innerHTML = (other ? `<span class="bad">${T("Another game window? Open Cruor from the Alt1 toolbar of the game you play.")}</span> · ` : "")
+			+ `<span class="${adrV != null ? "" : "bad"}">${a}</span> · ${T("bar: {0} of {1} slots named", named, predictor.slots.length)}`;
+	}
+	// 0.3.5 (SONET's live run: the alt1://openapp link attached Cruor to the OTHER account's game, with no word said): where the game window
+	// was when the bars were marked; a game window now somewhere else, or of another size, gets a plain warning in the health line.
+	// (Alt1 tells an app the window's place and size, not which account plays in it.)
+	const CLIENT_KEY = "cruor.friends.client";
+	function rememberClient() {
+		if (!A.linked()) { return; }
+		try { localStorage.setItem(CLIENT_KEY, JSON.stringify({ x: alt1.rsX | 0, y: alt1.rsY | 0, w: alt1.rsWidth | 0, h: alt1.rsHeight | 0 })); } catch (e) { /* not kept */ }
+	}
+	function otherClient() {
+		if (!A.linked()) { return false; }
+		let c = null;
+		try { c = JSON.parse(localStorage.getItem(CLIENT_KEY) || "null"); } catch (e) { c = null; }
+		if (!c || typeof c.x !== "number") { return false; }
+		return Math.abs((alt1.rsX | 0) - c.x) > 30 || Math.abs((alt1.rsY | 0) - c.y) > 30 || Math.abs((alt1.rsWidth | 0) - c.w) > 30 || Math.abs((alt1.rsHeight | 0) - c.h) > 30;
 	}
 	function clearHealth() { const el = $("health"); if (el) { el.textContent = ""; } }
 	// start looking for predict when nothing else runs (it stops by itself when switched off or when a rotation is followed)
@@ -330,7 +359,8 @@
 				const id = s.kind === "ab" ? s.ab : (s.kind === "wspec" || s.kind === "eof" ? s.kind : null);
 				if (!id || seen.has(id)) { continue; }
 				seen.add(id);
-				if (!CR.slotOf(id)) { const a = CR.ability(id); out.push(a ? abName(a) : s.name); }
+				const f = CR.family(id), named = predictor.slots.some((x) => x.ab && (x.ab === id || CR.family(x.ab) === f));   // 0.3.5: what predict named counts too
+				if (!CR.slotOf(id) && !named) { const a = CR.ability(id); out.push(a ? abName(a) : s.name); }
 			}
 		}
 		return out;
@@ -628,6 +658,7 @@
 			slots: d.slots.map((s, c) => ({ ab: s.ab || null, key: (s.key || "").trim(), pic: B.picture ? B.crop(B.picture, CR.slotRect(d, c)) : s.pic || null })) };
 		if (bw.edit >= 0 && bw.edit < st.data.bars.length) { st.data.bars[bw.edit] = bar; } else { st.data.bars.push(bar); }
 		st.save();
+		rememberClient();
 		reader.setBars(st.readerBars());
 		P.clear();
 		bw.draft = null; bw.edit = -1; bw.step = full ? 1 : 0; bw.first = bw.last = null;
@@ -649,6 +680,14 @@
 			h("div", { class: "strip" }, b.slots.map((s) => (s.ab && CR.ability(s.ab) ? tileFor({ kind: "ab", ab: s.ab }, false, null) : h("span", { class: "tile endcap" }, "·"))))));
 		});
 		if (!st.data.bars.length) { out.push(h("p", { class: "dim" }, T("None yet. Cruor needs to know where your action bar is and what is on it. It takes four clicks."))); }
+		// 0.3.5: the names Cruor learned by picture are kept in this app's storage, which every game window's Cruor shares: a copy opened on
+		// another account's game can leave that account's names here. This clears them; they are learned again in a fight.
+		if (st.data.bars.length && !bw.draft) {
+			out.push(h("div", { class: "row" }, btn(T("Forget the names Cruor learned"), () => {
+				try { localStorage.removeItem(AUTO_KEY); } catch (e) { /* nothing kept */ }
+				predictBars = ""; bw.msg = T("Learned names forgotten: Cruor reads your bars again by picture."); render();
+			}, "mini", T("the abilities Cruor read on your bars by itself, for every bar and style"))));
+		}
 		if (bw.msg) { out.push(h("p", { class: bw.step === 5 ? "dim" : "good" }, bw.msg)); }
 		if (bw.draft && bw.loose && bw.edit < 0) {
 			out.push(h("p", { class: "warn" }, T("Cruor could place only a few of these icons, so the boxes may be a pixel or two off: check them. A bar of abilities reads best in a picture taken while nothing is on cooldown.")));

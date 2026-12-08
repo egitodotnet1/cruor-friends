@@ -168,8 +168,16 @@
 	// 0.3.1 (the tester: reading all 28 slots in one look froze the page 256-520 ms, right when the next press was due): the bars are read
 	// by picture a few slots a look, in turn, on clean looks only (CRUOR reads the whole frame every 3 s in its own thread; Alt1's page has
 	// one thread). Each slot is still filed only on two same reads in a row.
-	const READ_EVERY = 3.0, READ_CAP_MS = 40;
-	const GUESS_SCORE = 0.65, GUESS_LEAD = 0.05, GUESS_ROUNDS = 3;   // the weaker read for slots with no name yet (see observeSlot)                  // = cruor_icons.PERIOD_S; a look's picture time stays under READ_CAP_MS                  // = cruor_icons.PERIOD_S; the time a look may spend reading pictures
+	const READ_EVERY = 3.0, READ_MAX_PER_LOOK = 5, READ_HARD_MS = 60;   // = cruor_icons.PERIOD_S; slots a look at most; a look's hard stop
+	const GUESS_SCORE = 0.65, GUESS_LEAD = 0.05, GUESS_ROUNDS = 3;   // the weaker read for slots with no name yet (see observeSlot)
+	// 0.3.5, his ruling "the cycling is too fast now, it should wait 0.1ms longer before going to other skill": the gold moves to another
+	// ability only after that ability has been the pick for GOLD_HOLD_S in a row, unless the gold itself was seen pressed (its number)
+	// or can no longer be pressed. (Read as 0.1 s: 0.1 ms is shorter than one look.)
+	const GOLD_HOLD_S = 0.1;
+	// a press with no number may stand for the gold only when the gold is one of these: abilities that show no number while they work
+	// (his ruling "predict is supposed to work with revolution on": the game casts basics by itself, so a press with no number is never
+	// taken for an ultimate or any other spender)
+	const NO_NUMBER_GOLD = new Set(["greater_concentrated_blast", "concentrated_blast"]);
 	const msNow = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 	const ADR_KEEP = 5.0;                                      // a failed adrenaline read keeps the last good one this long, then 0 (no guess)
 	// = the book's hold_s (a just-pressed basic is out of the next press for 1 s, everything else 2.5 s)
@@ -229,10 +237,12 @@
 			this.bars = bars || []; this.slots = [];
 			this.bars.forEach((b, bi) => b.slots.forEach((s, c) => this.slots.push({ bar: bi, col: c, ab: s.ab || null, key: s.key || "", pic: s.pic || null, rect: CR.slotRect(b, c) })));
 			this.peak = new Float32Array(this.slots.length); this.wpk = new Int16Array(this.slots.length);
+			this.maxLum = new Float32Array(this.slots.length);                 // 0.3.5: the brightest each slot has ever been (an empty slot stays dark)
 			// the pictures at this icon size are prepared here, once, not inside a look (the first look of 0.3.1's timing test spent 66 ms on it)
 			if (CR.icons && CR.icons.has()) { for (const S of new Set(this.bars.map((b) => b.size))) { CR.icons.warm(S); } }
 			this.pressed = {}; this.sticky = null; this.last = null; this.lastOk = -1e9; this.adrHist = []; this.chan = null; this.decKey = null;
 			this.act = { adr: -1e9, life: -1e9, digits: -1e9 }; this.prevAdr = null; this.prevLife = null;
+			this.standin = {}; this.seen = {}; this.lastNoNumber = -1e9; this.cand = null;
 			this.pend = new Map(); this.guess = new Map(); this.snap = null; this.snapT = -1e9; this.matchMs = 0; this.slotCost = []; this.adrGood = null; this.lh = [];
 			// the style bar = the marked bar with the most combat abilities (CRUOR's row 2, weapon-linked on his PC); its contents per style
 			let best = this.bars.length ? 0 : -1, bestN = 0;              // none set (bars found on screen, not recognised yet): the first
@@ -269,7 +279,7 @@
 		noteLife(v, now) { if (typeof v === "number") { if (this.prevLife != null && this.prevLife - v >= 0.5) { this.act.life = now; } this.prevLife = v; } }
 		activity(reader, now) {
 			const firm = Math.max(reader.lastSweep, this.act.adr, this.act.life);
-			return now - firm <= 30 ? Math.max(firm, this.act.digits) : firm;
+			return firm;                                                       // 0.3.5: ticking countdowns no longer keep a fight on (12.4 s walk-off)
 		}
 		// 0.3.1: what the buff bar shows (buffs.js = CRUOR's buffs.py), into CRUOR's SUPER_STATE fields: "bbf" = Balance by Force on,
 		// "death_swiftness" = Death's Swiftness on (compute :784, :795). Unknown (bar not found) = the defaults (off), as CRUOR without a frame.
@@ -298,7 +308,25 @@
 		// Concentrated Blast, which shows no number while it channels): such a press is taken as the gold being pressed (CRUOR knows it
 		// from his key presses)
 		onIdent(ts, abId, numbered) {
-			if (!abId) { const g = this.last && this.last.steps && this.last.steps[0]; if (numbered === false && g && g.ab) { this.pressed[g.ab] = ts; } return; }
+			if (!abId) {
+				// numbered undefined: a caller that does not say (the tester's replays): taken as no number for releasing a held basic only
+				if (numbered === undefined) { this.lastNoNumber = ts; }
+				if (numbered === false) {
+					this.lastNoNumber = ts;
+					const g = this.last && this.last.steps && this.last.steps[0];
+					if (g && g.ab && NO_NUMBER_GOLD.has(g.ab)) { this.pressed[g.ab] = ts; this.standin[g.ab] = ts; }
+				}
+				return;
+			}
+			// 0.3.5 (the GR replay: with every named slot watched, Sunshine's own glowing star was taken for a new number at a basic's press,
+			// and Sunshine was booked as pressed): the press counts only if CRUOR's countdown reader sees a number on that slot now
+			const si = this.slotFor(abId), rd = this.reader;
+			if (si >= 0 && rd && rd.px && CR.icons) {
+				const sl = this.slots[si], cd = CR.icons.countdown((x, y) => rd.px(x, y), sl.rect[0], sl.rect[1], sl.rect[2], sl.ab || abId);
+				if (cd != null && cd < CR.icons.COUNTDOWN_MIN_PX) { return; }
+			}
+			delete this.standin[abId];
+			this.seen[abId] = ts;                                              // a press of it shown by its own number
 			this.pressed[abId] = ts;
 			if (CHANNEL_TICKS[abId]) { this.chan = { start: ts, end: ts + CHANNEL_TICKS[abId] * TICK }; }
 			if (abId === "tsunami") { this.tsunamiAt = ts; }
@@ -381,11 +409,16 @@
 			const sn = this.snap;
 			if (!sn) { return; }
 			if (sn.style !== this.style) { this.snap = null; return; }               // the bar flipped meanwhile: that picture is another bar's
-			// 0.3.3 (the coordinator's runs: 71-82 ms worst, on the 80 ms edge): a slot is started only when the time spent this look plus
-			// what a slot has been costing stays under the cap; one slot a look always
-			const sc = this.slotCost.slice().sort((a, b) => a - b), t0 = msNow(), cost = sc.length ? 1.25 * sc[sc.length >> 1] : 10;   // a slot: 1.25 x the middle of the last 8
-			for (let k = 0; sn.next < sn.order.length; k++) {
-				if (k && msNow() - t0 + cost > READ_CAP_MS) { break; }
+			// 0.3.5 (SONET: on a busy PC the time cap read fewer slots and Greater Barge was named 21 s late): how many slots this look reads
+			// depends only on the looks left before the next beat, never on the clock's milliseconds: the round ends before the beat on any
+			// PC. READ_HARD_MS only stops a look that has gone badly over (a PC far slower than any measured)
+			if (this.lastLook != null && now > this.lastLook) { this.lookDt = this.lookDt ? 0.8 * this.lookDt + 0.2 * (now - this.lastLook) : now - this.lastLook; }
+			this.lastLook = now;
+			const looksLeft = Math.max(1, Math.floor((this.snapT - now) / Math.max(0.05, this.lookDt || 0.5) + 0.5));
+			const perLook = Math.min(READ_MAX_PER_LOOK, Math.max(1, Math.ceil((sn.order.length - sn.next) / looksLeft)));
+			const t0 = msNow();
+			for (let k = 0; k < perLook && sn.next < sn.order.length; k++) {
+				if (k && msNow() - t0 > READ_HARD_MS) { break; }
 				const i = sn.order[sn.next], sl = this.slots[i], t1 = msNow();
 				const r = CR.icons.matchSlot(sn.px, sl.rect[0], sl.rect[1], sl.rect[2]);
 				this.slotCost.push(msNow() - t1);
@@ -401,6 +434,9 @@
 		// as that slot of the round is read
 		observeSlot(i, id, r) {
 			const sl = this.slots[i];
+			// 0.3.5 (SONET: the weak read filed Chaos Roar on an EMPTY slot): a slot that has never been brighter than the empty slot's dark
+			// grey never takes a name
+			if (id && !sl.ab && this.maxLum && this.maxLum[i] < 2 * FLOOR) { return; }   // never brighter than the empty grey: empty
 			// 0.3.4 (SONET's live run: Tsunami 0.68-0.82, Omnipower 0.71, Wild Magic 0.71-0.73, Sunshine leading by 0.03-0.13 mid-fight: CRUOR's
 			// rule left them unnamed, so predict saw only the basics). BEYOND CRUOR: a slot with NO name yet takes a weaker read when the same
 			// ability is the best guess on GUESS_ROUNDS rounds in a row with score >= GUESS_SCORE and lead >= GUESS_LEAD. A named slot is
@@ -414,12 +450,18 @@
 			// the "foreign" rule (cruor_icons.py:342-345): an ability of another style's bar only is never filed on the style bar under this
 			// style. STAND-IN: CRUOR builds "another style's bar" from his hand-made maps (_file_maps); here, from the maps learned per style
 			let foreign = false;
-			if (id && sl.bar === this.main) {
+			// 0.3.5 STAND-IN, stronger: an ability of ANOTHER combat style is never filed on the style bar while it shows this style (the
+			// replay of SONET's magic run filed Chaos Roar on a magic slot from one strong read)
+			const ost = id && CR.ability(id) ? CR.ability(id).style : null;
+			if (id && sl.bar === this.main && this.style && PRIORITY[ost] && ost !== this.style) { foreign = true; }
+			if (id && sl.bar === this.main && !foreign) {
 				const own = ((this.maps.find((x) => x.style === this.style) || {}).abs) || [];
 				foreign = !own.includes(id) && this.maps.some((m) => m.style !== this.style && m.abs.includes(id));
 			}
 			if (!id || sl.ab === id || foreign) { this.pend.delete(i); return; }
-			if (this.pend.get(i) !== id) { this.pend.set(i, id); return; }
+			// 0.3.5 BEYOND CRUOR: a slot with NO name yet is filed on its first strong read (CRUOR's 0.82 / 0.15 rule); a named slot still needs
+			// two same reads in a row to change (SONET's live run: names learned slowly mid-fight, so predict saw only the few it knew)
+			if (sl.ab || r === undefined) { if (this.pend.get(i) !== id) { this.pend.set(i, id); return; } }
 			this.pend.delete(i);
 			for (const o of this.slots) { if (o !== sl && o.bar === sl.bar && o.ab === id) { o.ab = null; } }   // an ability sits in one slot of a bar
 			sl.ab = id; this.peak[i] = 0;
@@ -441,7 +483,9 @@
 			if (!s || s.lum.length !== n) { return null; }
 			const bs = this.barStyle(s);
 			// the very look the bar changes: another style, or the same style with three or more slots now another colour (another preset)
-			if (bs.style && (bs.style !== this.style || (this.sig && this.sigDiff(this.sig, bs.sig) >= 3))) { this.flip(bs.style, bs.sig, s, now); }
+			// 0.3.5 (SONET's live run: 14 "flips" in a magic-only fight, the names dropping from 12 to 4 at each): only a change of the bar's
+			// STYLE is a flip, as CRUOR's tick clock has it. A preset of the same style is caught by the 3 s picture reading.
+			if (bs.style && bs.style !== this.style) { this.flip(bs.style, bs.sig, s, now); }
 			// a countdown number changing since about a second ago on any slot that holds an ability
 			let old = null;
 			for (let j = reader.samples.length - 2; j >= 0; j--) { const d = s.t - reader.samples[j].t; if (d >= 0.9) { old = d <= 2.0 ? reader.samples[j] : null; break; } }
@@ -463,6 +507,7 @@
 			}
 			for (let i = 0; i < n; i++) {
 				const v = s.lum[i], sl = this.slots[i];
+				if (v > this.maxLum[i]) { this.maxLum[i] = v; }
 				if (v >= this.peak[i] * DECAY) { this.wpk[i] = this.peak[i] > 0 ? Math.min(this.wpk[i], s.white[i]) : s.white[i]; this.peak[i] = v; } else { this.peak[i] *= DECAY; }
 				// the countdown number: cruor_icons.Countdowns (5+ white pixels in the number's box that are not the picture's own); without the
 				// picture, the old rule (the slot's white grew to 1.7 times its lit look)
@@ -506,6 +551,7 @@
 			while (this.adrHist.length && now - this.adrHist[0][0] > 6) { this.adrHist.shift(); }
 			let out = adr;
 			for (const [id, t] of Object.entries(this.pressed)) {
+				if (this.standin[id] === t) { continue; }                      // 0.3.5: only a press seen by its own number is paid here
 				if (!(now - t >= 0 && now - t <= UNPAID_S)) { continue; }
 				const cost = need[id] || 0;
 				if (cost <= 0) { continue; }
@@ -560,7 +606,12 @@
 			if (!names.length) { return this.hold(now, due); }
 			// the gold stays until pressed (or it can no longer be pressed). A press since it became gold also ends the hold: a basic or a
 			// special shows no countdown number, so which one was pressed is not always known.
-			if (this.sticky && ls > this.sticky.t) { this.sticky = null; }
+			// 0.3.5: the hold ends when the gold is seen pressed (its number), or on a press with no number when the gold is a basic or an
+			// ability that shows none (Revolution's own basics no longer release a held ultimate)
+			if (this.sticky) {
+				const gid = idOf(this.sticky.name);
+				if ((this.seen[gid] || -1e9) > this.sticky.t || ((isBasic(this.sticky.name) || NO_NUMBER_GOLD.has(gid)) && this.lastNoNumber > this.sticky.t)) { this.sticky = null; }
+			}
 			const sk = this.sticky;
 			let heldSince = null;
 			if (sk && sk.style === style && sk.name !== names[0]) {
@@ -569,6 +620,13 @@
 				if (held.length && rule7(sk.name, names[0], adr, need)) { held = []; }
 				if (held.length) { names = held; heldSince = sk.t; }
 			}
+			// his ruling: the gold moves only after the new pick has held GOLD_HOLD_S, unless the old gold was pressed or cannot be pressed
+			const shown = this.sticky && this.sticky.style === style ? this.sticky.name : null;
+			if (shown && names[0] !== shown && ready(shown, 0) && adr >= (need[shown] || 0)) {
+				if (!this.cand || this.cand.name !== names[0]) { this.cand = { name: names[0], t: now }; }
+				if (now - this.cand.t < GOLD_HOLD_S) { const keep = pick(style, ready, adr, { n: 5, first: shown, sup, needs }); if (keep.length) { names = keep; } }
+			}
+			if (names[0] === shown) { this.cand = null; }
 			if (!sk || sk.style !== style || sk.name !== names[0]) { this.sticky = { style, name: names[0], t: now }; }
 			const ults = ULTS[style] || [];
 			const altN = pick(style, ready, adr, { n: 1, sup, needs, exclude: ults.includes(names[0]) ? ults.slice() : [names[0]] })[0] || null;

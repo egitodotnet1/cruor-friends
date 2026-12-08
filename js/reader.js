@@ -192,6 +192,12 @@
 			if (this.times.length > 120) { this.times.shift(); }
 			return true;
 		}
+		// 0.3.5: which slots may name a press, changed without starting over (predict names slots by picture while it runs; SONET's live
+		// run watched only the 2 slots she had set, so every other press read "no number"). Same values as setBars' watch.
+		setWatch(flags) {
+			if (!flags || flags.length !== this.watch.length) { return; }
+			for (let i = 0; i < flags.length; i++) { this.watch[i] = flags[i] === 2 ? 2 : (flags[i] ? 1 : 0); }
+		}
 		// a pixel of the newest look, in game-window pixels: [r, g, b], or null outside what was captured
 		px(x, y) {
 			for (const p of this.pix || []) {
