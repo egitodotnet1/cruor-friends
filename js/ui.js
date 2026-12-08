@@ -902,11 +902,23 @@
 		startPredict();
 		if (A.has()) { alt1.events = alt1.events || {}; alt1.events.alt1pressed = alt1.events.alt1pressed || []; alt1.events.alt1pressed.push(onAlt1); }
 		setInterval(() => { if (tab === "play") { const ul = document.querySelector("ul.status"); if (ul) { ul.replaceChildren(...statusItems().map(([ok, text]) => h("li", { class: ok ? "ok" : "no" }, text))); } } }, 1000);
-		// 0.4.5: bare '-' inside Glacies toggles Follow on the matching '-' combo (Felca Magic Tumeken 1-min vs Ranged Dark Bow) — read & draw only.
+		// 0.4.8: bare '2' locks Predict ON (stops any followed combo); bare '-' toggles Follow on the matching '-' combo (Felca Magic Tumeken 1-min vs Ranged Dark Bow) — read & draw only.
 		window.addEventListener("keydown", (e) => {
-			if (e.key !== "-" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) { return; }
+			if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) { return; }
 			const tg = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : "";
 			if (tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT") { return; }
+			if (e.key === "2") {
+				e.preventDefault();
+				const L = st.data.look;
+				L.predict = true;
+				st.save();
+				if (brain.following) { brain.stop(); P.setState(null); P.clear(); }
+				startPredict();
+				P.toast(T("Predict ON"), true);
+				render();
+				return;
+			}
+			if (e.key !== "-") { return; }
 			const isMagic = predictor.style === "magic" || /felca/i.test(st.profileName(st.profileId) || "");
 			const target = isMagic ? "Sample - Magic: Felca Tumeken 1-min (-)" : "Sample - Ranged: dark bow opener";
 			if (!st.data.combos[target]) { return; }
