@@ -195,6 +195,11 @@
 	// 0.4.1: the abilities Glacies has no picture of (ui.js asks for them by hand in My bars): their names come only from the player's hand
 	// tags and can never be read back from the screen
 	const NO_PICTURE = new Set(["wspec", "eof", "natural_instinct", "runic_charge"]);
+	// 0.4.6 (his Felca login 12-08 16:49 at 9.5 % adrenaline: Wild Magic, Asphyxiate, Tsunami, Sunshine and Omnipower sat greyed, read 13.9 to
+	// 30.7 against an empty slot's 12.6, and lost their names 20 s after the page loaded; each then had to be read by picture again the
+	// first time it lit): thresholds ("enhanced") and ultimates grey out whenever the bar cannot pay them, after every login and out of
+	// combat, so on them darkness alone never means a name hopped there
+	const greysWithoutAdren = (id) => { const a = CR.ability ? CR.ability(id) : null; return !!a && (a.k === "enhanced" || a.k === "ultimate"); };
 	const msNow = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 	const ADR_KEEP = 1.8;                                      // a failed adrenaline read keeps the last good one 1 GCD, then 0 (no stale drift)
 	// = the book's hold_s (a just-pressed basic is out of the next press for 1 s, everything else 2.5 s)
@@ -498,8 +503,8 @@
 				this.pend.delete(i); this.guess.delete(i);
 				// a name kept from an earlier day on a slot that has stayed empty for 20 s is dropped (it hopped there).
 				// 0.4.1 (his Felca setup 12-08: Natural Instinct greys out of combat, darker than an empty slot): a NO_PICTURE name is a hand tag
-				// that could never be read back, so a dark slot keeps it
-				if (sl.ab && !NO_PICTURE.has(sl.ab) && this.seenFor != null && this.seenFor > 20) { sl.ab = null; if (this.onFile) { this.onFile(sl.bar, sl.col, sl.bar === this.main ? this.style : "_", null, true); } }
+				// that could never be read back, so a dark slot keeps it. 0.4.6: so does a threshold or an ultimate (greysWithoutAdren)
+				if (sl.ab && !NO_PICTURE.has(sl.ab) && !greysWithoutAdren(sl.ab) && this.seenFor != null && this.seenFor > 20) { sl.ab = null; if (this.onFile) { this.onFile(sl.bar, sl.col, sl.bar === this.main ? this.style : "_", null, true); } }
 				return;
 			}
 			// 0.3.6, the wrong-window hint: a strong read that disagrees with a name already filed (the other account's game shows other
@@ -526,12 +531,13 @@
 			if (sl.bar === this.main) { const m = this.maps.find((x) => x.style === this.style); if (m) { m.abs[sl.col] = id; } }
 			if (this.onFile) { this.onFile(sl.bar, sl.col, sl.bar === this.main ? this.style : "_", id); }
 		}
-		// slots that show an icon but hold no known ability (the panel asks for a retake out of combat)
+		// slots that show an icon but hold no known ability (the panel asks for a retake out of combat). 0.4.6: only slots seen lit at least
+		// once since the bars were set (brighter than an empty slot's grey): a greyed slot cannot be read yet, and a retake would picture it grey
 		unknown(reader) {
 			const s = reader.samples[reader.samples.length - 1];
 			if (!s || this.main < 0) { return null; }
 			let n = 0, of = 0;
-			this.slots.forEach((sl, i) => { if (sl.bar === this.main) { of++; if (!sl.ab && s.lum[i] >= FLOOR) { n++; } } });
+			this.slots.forEach((sl, i) => { if (sl.bar === this.main) { of++; if (!sl.ab && s.lum[i] >= FLOOR && this.maxLum[i] >= 2 * FLOOR) { n++; } } });
 			return { n, of };
 		}
 		// one look: lit[i] from the reader's newest look against each slot's own brightest
