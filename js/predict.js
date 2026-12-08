@@ -157,6 +157,7 @@
 
 	// outside a browser (Node test harnesses that load only this file): the icon reader comes with it. In Alt1 index.html loads both first.
 	if (!CR.icons && typeof module === "object" && typeof require === "function") { try { require("./iconart.js"); require("./icons.js"); } catch (e) { /* run without pictures */ } }
+	if (!CR.spellRules && typeof module === "object" && typeof require === "function") { try { require("./spells.js"); } catch (e) { /* run without the spell rules */ } }
 	// ---- the live part: the reader's looks -> a state for the painter (0.3.0: CRUOR's Predictor.compute, from pixels) --------------------
 	const LIT = 0.82, FLOOR = 18, COMBAT_S = 6.0, HOLD_S = 2.0, PRESS_HOLD_S = 2.5, DECAY = 0.9995, TICK = 0.6, UNPAID_S = 1.5;
 	// = CRUOR's predictor LIT_MIN / DIP_MIN (12-04 17:00, "predict's own lit check"): against the icon's own picture, not a fading peak
@@ -167,7 +168,8 @@
 	// 0.3.1 (the tester: reading all 28 slots in one look froze the page 256-520 ms, right when the next press was due): the bars are read
 	// by picture a few slots a look, in turn, on clean looks only (CRUOR reads the whole frame every 3 s in its own thread; Alt1's page has
 	// one thread). Each slot is still filed only on two same reads in a row.
-	const READ_EVERY = 3.0, READ_CAP_MS = 40;                  // = cruor_icons.PERIOD_S; a look's picture time stays under READ_CAP_MS                  // = cruor_icons.PERIOD_S; the time a look may spend reading pictures
+	const READ_EVERY = 3.0, READ_CAP_MS = 40;
+	const GUESS_SCORE = 0.65, GUESS_LEAD = 0.05, GUESS_ROUNDS = 3;   // the weaker read for slots with no name yet (see observeSlot)                  // = cruor_icons.PERIOD_S; a look's picture time stays under READ_CAP_MS                  // = cruor_icons.PERIOD_S; the time a look may spend reading pictures
 	const msNow = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 	const ADR_KEEP = 5.0;                                      // a failed adrenaline read keeps the last good one this long, then 0 (no guess)
 	// = the book's hold_s (a just-pressed basic is out of the next press for 1 s, everything else 2.5 s)
@@ -223,7 +225,7 @@
 			this.setBars([]);
 		}
 		// bars as stored ({ x, y, size, pitch, slots: [{ ab, key, pic }] }), in the reader's slot order
-		setBars(bars) {
+		setBars(bars, auto) {
 			this.bars = bars || []; this.slots = [];
 			this.bars.forEach((b, bi) => b.slots.forEach((s, c) => this.slots.push({ bar: bi, col: c, ab: s.ab || null, key: s.key || "", pic: s.pic || null, rect: CR.slotRect(b, c) })));
 			this.peak = new Float32Array(this.slots.length); this.wpk = new Int16Array(this.slots.length);
@@ -231,7 +233,7 @@
 			if (CR.icons && CR.icons.has()) { for (const S of new Set(this.bars.map((b) => b.size))) { CR.icons.warm(S); } }
 			this.pressed = {}; this.sticky = null; this.last = null; this.lastOk = -1e9; this.adrHist = []; this.chan = null; this.decKey = null;
 			this.act = { adr: -1e9, life: -1e9, digits: -1e9 }; this.prevAdr = null; this.prevLife = null;
-			this.pend = new Map(); this.snap = null; this.snapT = -1e9; this.matchMs = 0; this.slotCost = []; this.adrGood = null; this.lh = [];
+			this.pend = new Map(); this.guess = new Map(); this.snap = null; this.snapT = -1e9; this.matchMs = 0; this.slotCost = []; this.adrGood = null; this.lh = [];
 			// the style bar = the marked bar with the most combat abilities (CRUOR's row 2, weapon-linked on his PC); its contents per style
 			let best = this.bars.length ? 0 : -1, bestN = 0;              // none set (bars found on screen, not recognised yet): the first
 			this.bars.forEach((b, bi) => { const n = b.slots.filter((s) => { const a = s.ab && CR.ability(s.ab); return a && PRIORITY[a.style]; }).length; if (n > bestN) { bestN = n; best = bi; } });
@@ -241,8 +243,16 @@
 			if (best >= 0) {
 				const abs = this.bars[best].slots.map((s) => s.ab || null);
 				const st = this.majority(abs);
-				if (st) { this.maps.push({ style: st, sig: null, abs }); }
+				// what the icon reader settled before, per style (= CRUOR's own auto map, laid over the hand map: where it settled a slot,
+				// that wins); a style seen only by the reader gets its own map
+				const am = (auto && auto[best]) || {};
+				if (st) { this.maps.push({ style: st, sig: null, abs: abs.map((x, c) => (am[st] && am[st][c]) || x) }); }
+				for (const [ost, oabs] of Object.entries(am)) { if (ost !== st && PRIORITY[ost] && oabs.some(Boolean)) { this.maps.push({ style: ost, sig: null, abs: oabs.slice() }); } }
+				const m0 = this.maps.find((x) => x.style === st);
+				if (m0) { this.slots.forEach((sl) => { if (sl.bar === best) { sl.ab = m0.abs[sl.col] || null; } }); }
 			}
+			// the other bars (no style of their own): what the reader settled on them
+			Object.entries(auto || {}).forEach(([bi, m]) => { if (Number(bi) !== best && m._) { this.slots.forEach((sl) => { if (sl.bar === Number(bi) && m._[sl.col]) { sl.ab = m._[sl.col]; } }); } });
 		}
 		majority(abs) {
 			const n = {};
@@ -265,6 +275,15 @@
 		// "death_swiftness" = Death's Swiftness on (compute :784, :795). Unknown (bar not found) = the defaults (off), as CRUOR without a frame.
 		// Not read yet: Perfect Equilibrium stacks (pe), effect ends (effects), the worn necklace's want (eof_want), the light Revolution.
 		setBuffs(b) { this.buffs = b || null; }
+		// 0.3.4: Incite Fear / Exsanguinate (spells.js). glacial / tithe = stack counts or null; glacialRose / titheRose = when they last
+		// rose (that spell was the active one then). The active spell is the one whose stacks rose last, within 20.4 s (their life); else unknown.
+		setSpells(sp) { this.spells = Object.assign({}, this.spells || {}, sp || {}); }
+		activeSpell(now) {
+			const sp = this.spells || {}, gi = sp.glacialRose || -1e9, ti = sp.titheRose || -1e9;
+			const t = Math.max(gi, ti);
+			if (now - t > 20.4) { return null; }
+			return gi >= ti ? "incite" : "exsanguinate";
+		}
 		superState(due) {
 			const b = this.buffs || {};
 			return { bbf: b.balance_by_force === true, death_swiftness: b.death_swiftness === true, fire0: due };
@@ -275,10 +294,14 @@
 			if (this.chan && ts > this.chan.start + 0.3 && ts < this.chan.end) { this.chan = null; }
 		}
 		// the reader named the slot a press came from: out of the next press for its hold; a channel starts
-		onIdent(ts, abId) {
-			if (!abId) { return; }
+		// numbered = false: the press showed no new number on any slot. 0.3.4 STAND-IN (SONET's live run: the gold stayed 1.76 s on Greater
+		// Concentrated Blast, which shows no number while it channels): such a press is taken as the gold being pressed (CRUOR knows it
+		// from his key presses)
+		onIdent(ts, abId, numbered) {
+			if (!abId) { const g = this.last && this.last.steps && this.last.steps[0]; if (numbered === false && g && g.ab) { this.pressed[g.ab] = ts; } return; }
 			this.pressed[abId] = ts;
 			if (CHANNEL_TICKS[abId]) { this.chan = { start: ts, end: ts + CHANNEL_TICKS[abId] * TICK }; }
+			if (abId === "tsunami") { this.tsunamiAt = ts; }
 		}
 		// which slot holds `id` (its greater / base partner answers for it too)
 		slotFor(id) {
@@ -323,7 +346,7 @@
 				this.slots[i].ab = m ? m.abs[this.slots[i].col] || null : null;    // no map for this style: nothing of the old style stays
 				this.peak[i] = s.lum[i]; this.wpk[i] = s.white[i];                  // = CRUOR's tick clock: a style flip resets each slot's brightest
 			}
-			this.style = style; this.sig = sig; this.sticky = null; this.last = null; this.flips++; this.flipT = now; this.pend.clear(); this.snap = null;
+			this.style = style; this.sig = sig; this.sticky = null; this.last = null; this.flips++; this.flipT = now; this.pend.clear(); this.guess.clear(); this.snap = null;
 		}
 		// cruor_icons.Matcher.read_row: what each slot of one bar shows, by picture (null = not sure)
 		readBar(bi, reader) {
@@ -364,11 +387,11 @@
 			for (let k = 0; sn.next < sn.order.length; k++) {
 				if (k && msNow() - t0 + cost > READ_CAP_MS) { break; }
 				const i = sn.order[sn.next], sl = this.slots[i], t1 = msNow();
-				const id = CR.icons.matchSlot(sn.px, sl.rect[0], sl.rect[1], sl.rect[2]).id;
+				const r = CR.icons.matchSlot(sn.px, sl.rect[0], sl.rect[1], sl.rect[2]);
 				this.slotCost.push(msNow() - t1);
 				if (this.slotCost.length > 8) { this.slotCost.shift(); }
 				sn.next++;
-				this.observeSlot(i, id);
+				this.observeSlot(i, r.id, r);
 			}
 			this.matchMs = msNow() - t0;
 			if (sn.next >= sn.order.length) { this.snap = null; }
@@ -376,8 +399,18 @@
 		rank(i) { return this.pend.has(i) ? 0 : (this.slots[i].ab ? 2 : 1); }
 		// = Recognizer.observe's per-slot rule (cruor_icons.py:337-365) on one slot's read (id = the name read, or null), applied as soon
 		// as that slot of the round is read
-		observeSlot(i, id) {
+		observeSlot(i, id, r) {
 			const sl = this.slots[i];
+			// 0.3.4 (SONET's live run: Tsunami 0.68-0.82, Omnipower 0.71, Wild Magic 0.71-0.73, Sunshine leading by 0.03-0.13 mid-fight: CRUOR's
+			// rule left them unnamed, so predict saw only the basics). BEYOND CRUOR: a slot with NO name yet takes a weaker read when the same
+			// ability is the best guess on GUESS_ROUNDS rounds in a row with score >= GUESS_SCORE and lead >= GUESS_LEAD. A named slot is
+			// still changed only by CRUOR's rule (two same strong reads), so a strong name, once filed, is kept.
+			if (!id && r && !sl.ab && r.guess && r.score >= GUESS_SCORE && r.margin >= GUESS_LEAD) {
+				const g = this.guess.get(i);
+				const run = g && g.id === r.guess ? g.n + 1 : 1;
+				this.guess.set(i, { id: r.guess, n: run });
+				if (run >= GUESS_ROUNDS) { this.guess.delete(i); this.pend.set(i, r.guess); id = r.guess; }
+			} else if (!sl.ab) { this.guess.delete(i); }
 			// the "foreign" rule (cruor_icons.py:342-345): an ability of another style's bar only is never filed on the style bar under this
 			// style. STAND-IN: CRUOR builds "another style's bar" from his hand-made maps (_file_maps); here, from the maps learned per style
 			let foreign = false;
@@ -391,7 +424,7 @@
 			for (const o of this.slots) { if (o !== sl && o.bar === sl.bar && o.ab === id) { o.ab = null; } }   // an ability sits in one slot of a bar
 			sl.ab = id; this.peak[i] = 0;
 			if (sl.bar === this.main) { const m = this.maps.find((x) => x.style === this.style); if (m) { m.abs[sl.col] = id; } }
-			if (this.onFile) { this.onFile(sl.bar, sl.col, this.style, id); }
+			if (this.onFile) { this.onFile(sl.bar, sl.col, sl.bar === this.main ? this.style : "_", id); }
 		}
 		// slots that show an icon but hold no known ability (the panel asks for a retake out of combat)
 		unknown(reader) {
@@ -500,19 +533,30 @@
 			// (the tester's Felca replay: the guess made spenders look affordable)
 			const readOk = typeof adrRead === "number" && Number.isFinite(adrRead);
 			if (readOk) { this.adrGood = [adrRead, now]; }
-			const adrUse = readOk ? adrRead : (this.adrGood && now - this.adrGood[1] <= ADR_KEEP ? this.adrGood[0] : 0);
+			const kept = !readOk && this.adrGood && now - this.adrGood[1] <= ADR_KEEP;
+			const adrUse = readOk ? adrRead : (kept ? this.adrGood[0] : 0);
+			this.adrSrc = readOk ? "read" : (kept ? "kept" : "zero");      // 0.3.4: where the adrenaline came from (health line, decision log)
 			const adr = this.unpaid(adrUse, now, needId);
 			// = why_not: None = it may be press k; else the reason, in CRUOR's words
 			const whyNot = (nm, k) => {
 				const id = idOf(nm), i = this.slotFor(id);
 				if (k === 0 && this.pressed[id] != null && now - this.pressed[id] < (HOLD_BOOK[id] || PRESS_HOLD_S)) { return `pressed ${(now - this.pressed[id]).toFixed(1)} s ago`; }
-				if (i < 0) { return "its slot is not lit"; }
+				if (i < 0) { return "not named on the bar"; }
 				if (cool[i]) { return "its countdown number shows"; }
 				return lit[i] ? null : "its slot is dark";
 			};
 			const ready = (nm, k) => whyNot(nm, k) === null;
 			const sup = this.superState(due);
-			let names = pick(style, ready, adr, { n: 5, sup });
+			// 0.3.4, magic: Incite Fear / Exsanguinate (spells.js rules S1-S6). Tsunami's need = max(40, 100 - 12 x Glacial) (= CRUOR :801)
+			let sr = null, needs = null;
+			if (style === "magic" && CR.spellRules) {
+				const sp = this.spells || {}, fired = this.tsunamiAt != null ? now - this.tsunamiAt : null;
+				sr = CR.spellRules({ glacial: sp.glacial, tithe: sp.tithe, active: this.activeSpell(now), adr,
+					tsunamiCd: fired != null ? Math.max(0, 60 - fired) : null, tsunamiFiredAgo: fired, glacialAge: sp.glacialRose ? now - sp.glacialRose : null });
+				needs = { Tsunami: sr.tsunamiNeed };
+			}
+			let names = pick(style, ready, adr, { n: 5, sup, needs });
+			if (sr && sr.tsunamiFirst && ready("Tsunami", 0)) { const f = pick(style, ready, adr, { n: 5, sup, needs, first: "Tsunami" }); if (f.length) { names = f; } }
 			if (!names.length) { return this.hold(now, due); }
 			// the gold stays until pressed (or it can no longer be pressed). A press since it became gold also ends the hold: a basic or a
 			// special shows no countdown number, so which one was pressed is not always known.
@@ -521,13 +565,13 @@
 			let heldSince = null;
 			if (sk && sk.style === style && sk.name !== names[0]) {
 				let held = [];
-				if (ready(sk.name, 0) && adr >= (need[sk.name] || 0)) { held = pick(style, ready, adr, { n: 5, first: sk.name, sup }); }
+				if (ready(sk.name, 0) && adr >= (need[sk.name] || 0)) { held = pick(style, ready, adr, { n: 5, first: sk.name, sup, needs }); }
 				if (held.length && rule7(sk.name, names[0], adr, need)) { held = []; }
 				if (held.length) { names = held; heldSince = sk.t; }
 			}
 			if (!sk || sk.style !== style || sk.name !== names[0]) { this.sticky = { style, name: names[0], t: now }; }
 			const ults = ULTS[style] || [];
-			const altN = pick(style, ready, adr, { n: 1, sup, exclude: ults.includes(names[0]) ? ults.slice() : [names[0]] })[0] || null;
+			const altN = pick(style, ready, adr, { n: 1, sup, needs, exclude: ults.includes(names[0]) ? ults.slice() : [names[0]] })[0] || null;
 			const stepOf = (nm, i) => {
 				const id = idOf(nm), si = this.slotFor(id), s = si >= 0 ? this.slots[si] : null, a = CR.ability(id);
 				return { name: a ? CR.abilityName(a, this.lang()) : nm, cname: nm, kind: "ab", ab: id, rect: s ? s.rect : null, key: s ? s.key : "", pic: s ? s.pic : null,
@@ -535,10 +579,18 @@
 			};
 			const steps = names.map(stepOf), alt = altN ? stepOf(altN, 0) : null;
 			const extras = this.extras(style, names, lifeRead, ready);
+			// the spell swap mark: an ember ring on the bar slot holding that spell (off the gold row); none on the bar -> the card says it
+			const swaps = [];
+			let spellNote = null;
+			if (sr && sr.mark) {
+				const si = this.slotFor(sr.mark);
+				if (si >= 0 && this.slots[si].ab === sr.mark) { swaps.push({ name: sr.mark, rect: this.slots[si].rect, why: sr.rule }); } else { spellNote = sr.mark; }
+			}
+			this.spellNow = sr ? { glacial: (this.spells || {}).glacial ?? null, tithe: (this.spells || {}).tithe ?? null, active_spell: this.activeSpell(now), swap_mark: sr.mark, rule: sr.rule } : null;
 			this.decision(style, names, adr, due, now, heldSince, whyNot);
 			const sname = { magic: "Magic", ranged: "Ranged", melee: "Melee" }[style];   // ui.js puts the words in the player's language
 			this.last = { active: true, mode: "predict", plan: "Predict", title: sname, idx: 0, n: 0,
-				style, steps, alt: alt && steps[0].ult ? { name: alt.name, rect: alt.rect } : null, swaps: [], extras, tick_epoch: due, adr, adrRead: readOk,
+				style, steps, alt: alt && steps[0].ult ? { name: alt.name, rect: alt.rect } : null, swaps, spellNote, extras, tick_epoch: due, adr, adrRead: readOk,
 				life: typeof lifeRead === "number" ? lifeRead : null, channel: chanEnd > now ? chanEnd : null };
 			this.lastOk = now;
 			return this.last;
@@ -564,7 +616,7 @@
 			this.decKey = key;
 			const passed = [];
 			for (const e of PRIORITY[style] || []) {
-				if (e[0] === names[0] || passed.length >= 3) { break; }
+				if (e[0] === names[0]) { break; }                        // 0.3.4: every entry above the gold (CRUOR keeps the first 3)
 				const nd = Number(e[1]);
 				let why = adr < nd ? `bar ${Math.round(adr)} < ${Math.round(nd)}` : whyNot(e[0], 0);
 				if (why == null && e[2] && !wantOk(Object.assign(blankSup(), this.superState(due)), e[2], (x) => whyNot(x, 0) == null, adr, new Set(), 0)) { why = `condition ${e[2]}`; }
@@ -572,7 +624,8 @@
 			}
 			const rec = { t: Math.round(now * 1000) / 1000, at: clock(now) + "." + pad2(Math.floor((now % 1) * 1000), 3), style, adr: Math.round(adr * 10) / 10, gold: names[0],
 				why: heldSince ? `held: gold since ${clock(heldSince)}` : "the first allowed in his order", due_in_s: Math.round((due - now) * 100) / 100,
-				next: names.slice(1, 5), passed, necklace: null, effects_on: {} };
+				next: names.slice(1, 5), passed, necklace: null, effects_on: {}, adr_src: this.adrSrc || "zero" };
+			if (this.spellNow) { Object.assign(rec, this.spellNow); }
 			if (this.onDecision) { this.onDecision(rec); }
 		}
 		// a moment with nothing ready keeps the last marks HOLD_S (CRUOR's _loop), due when the global cooldown ends

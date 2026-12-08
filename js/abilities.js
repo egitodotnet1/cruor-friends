@@ -650,6 +650,16 @@ CR.ABILITIES = [
   ]
  },
  {
+  "id": "exsanguinate",
+  "en": "Exsanguinate",
+  "style": "other",
+  "k": null,
+  "icon": null,
+  "a": [
+   "exsanguinate"
+  ]
+ },
+ {
   "id": "freedom",
   "en": "Freedom",
   "style": "other",
@@ -667,6 +677,16 @@ CR.ABILITIES = [
   "icon": null,
   "a": [
    "immortality"
+  ]
+ },
+ {
+  "id": "incite_fear",
+  "en": "Incite Fear",
+  "style": "other",
+  "k": null,
+  "icon": null,
+  "a": [
+   "incitefear"
   ]
  },
  {

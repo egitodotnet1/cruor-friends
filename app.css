@@ -31,6 +31,8 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 #segs i { width: 9px; height: 4px; background: rgb(104,84,46); }
 #segs i.on { background: rgb(236,186,44); }
 #segs.now i { background: rgb(255,224,110); }
+#health { margin-top: 3px; font-size: 10px; color: rgb(120,110,92); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#health .bad { color: rgb(222,96,72); }
 #then { margin-top: 4px; min-height: 15px; color: rgb(150,138,116); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #then b { color: rgb(200,190,168); font-weight: 600; }
 .swap { color: rgb(255,140,40); font-weight: 700; margin-right: 4px; }

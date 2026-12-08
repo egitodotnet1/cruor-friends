@@ -10,6 +10,9 @@
 	const CR = (window.CR = window.CR || {});
 	const FULL_PX = 101;                                        // gold pixels of a full bar at 34 px icons
 	const isGold = (r, g, b) => r > 170 && g > 110 && b < 90;
+	// 0.3.4 (SONET's live run: at the game's 100 % the 101st pixel is the bar end's blend, (176, 151, 94), so a full bar read 99 and a
+	// 100 % ultimate was never allowed): the fill also takes that blend
+	const isFill = (r, g, b) => isGold(r, g, b) || (r >= 150 && g >= 120 && b <= 110 && r - b >= 50);
 	// CRUOR's life reader (CRUOR's life reader) takes r > 140, g < 70, b < 70. On the other account's interface (12-07 screenshot) the bar's
 	// top rows are a lighter red (244, 122, 90): "much redder than green and blue" takes both and never the gold adrenaline (241, 191, 44).
 	const isRed = (r, g, b) => r > 140 && r - g >= 70 && r - b >= 80;
@@ -20,7 +23,8 @@
 	//   adrenaline: gold, from frame + 2, 101 px, value = gold pixels (one a percent; a full bar = 110, the overcap);
 	//   life (0.3.0): red, from frame + 3, 100 px, value = the last red pixel's place, as CRUOR's read_hp (life points 0-100 %).
 	const KINDS = {
-		adren: { fill: isGold, off: 2, first: 2, len: 101, value: (n, last, len) => (n >= len ? 110 : Math.min(100, Math.round((n * FULL_PX / len) * 10) / 10)) },
+		// a full track = 110 (100-110 %, the overcap cannot be told apart); one pixel short of it = 100 (the game's 99.5-100 %)
+		adren: { fill: isFill, run: isGold, off: 2, first: 2, len: 101, value: (n, last, len) => (n >= len ? 110 : (n >= len - 1 ? 100 : Math.min(100, Math.round((n * FULL_PX / len) * 10) / 10))) },
 		life: { fill: isRed, off: 3, first: 4, len: 100, mid: true, value: (n, last, len) => Math.max(0, Math.min(100, Math.round(((last + 1) * 100 / len) * 10) / 10)) },
 	};
 	// px(x, y) -> [r, g, b] over a w x h picture. Returns { y, xl, len } (xl = the light frame pixel at the bar's left end) or null.
@@ -54,17 +58,18 @@
 	}
 	// 0.3.0 (the tester's Felca frames: 33 px icons scaled the track to 98 px, the real one is 101, every read ~3 % high): the track's own
 	// length. Its right end = the first light frame pixel after the dark part of the track (101 px on both of his interfaces). A full bar
-	// has no light right end (it glows): then the fill's own run is the length. Either must be within -10 % / +12 % of the scaled guess.
+	// has no light right end (it glows): then the fill's own run is the length. Either must be within -5 % / +6 % of the scaled guess.
 	function measure(px, w, y, xl, len, K) {
 		let x = xl + K.off, run = 0;
-		while (x < w && K.fill(...px(x, y))) { x++; run++; }
+		while (x < w && (K.run || K.fill)(...px(x, y))) { x++; run++; }       // the run is measured with the strict gold (the end blend and the glow past it do not count)
+		if (K.run && x < w && K.fill(...px(x, y))) { run++; }                  // ...but the one end-blend pixel right after it is the track's last pixel
 		let dark = 0;
-		for (; x < w && x <= xl + K.off + Math.ceil(len * 1.12) + 1; x++) {
+		for (; x < w && x <= xl + K.off + Math.ceil(len * 1.06) + 1; x++) {
 			const p = px(x, y);
-			if (isFrame(p[0], p[1], p[2]) && dark) { const L = x - xl - K.off - 1; return L >= 0.9 * len && L <= 1.12 * len ? L : len; }
+			if (isFrame(p[0], p[1], p[2]) && dark) { const L = x - xl - K.off - 1; return L >= 0.95 * len && L <= 1.06 * len ? L : len; }
 			dark = Math.max(p[0], p[1], p[2]) < 120 ? 1 : 0;
 		}
-		return run >= 0.9 * len && run <= 1.12 * len ? run : len;
+		return run >= 0.95 * len && run <= 1.06 * len ? run : len;
 	}
 	// the reading on a found track: percent, or null when its left end is gone (the bar moved or is covered)
 	function readTrack(px, t, kind) {

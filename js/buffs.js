@@ -6,11 +6,11 @@
 // Pictures: buffart.js (CRUOR's own: Balance by Force, Death's Swiftness, Limitless, Split Soul; debuffs: Deathspore arrows' cooldown,
 // the adrenaline potion's and Limitless' cooldowns).
 // The place: CRUOR reads fixed boxes of his own client (buffs.py:17-18, buffs under the job gauges, debuffs under the minimap). A friend's
-// buff bar can be anywhere, so the window's left and right sides are searched (one picture over 40 rows a read) until one is found; then
+// buff bar can be anywhere, so the window's left and right sides are searched (one picture over 24 rows a read) until one is found; then
 // a band round that spot is read once a second (CRUOR reads them once a second too). Nothing found = unknown, never "off".
 (function () {
 	const CR = (window.CR = window.CR || {});
-	const SEEN = 0.88, BAND_UP = 30, BAND_DOWN = 80, BAND_W = 420, SEARCH_ROWS = 40, SIDE_W = 640;
+	const SEEN = 0.88, BAND_UP = 24, BAND_DOWN = 48, BAND_W = 320, SEARCH_ROWS = 24, SIDE_W = 640;
 	const b64 = (s) => (typeof atob === "function" ? Uint8Array.from(atob(s), (c) => c.charCodeAt(0)) : Uint8Array.from(Buffer.from(s, "base64")));
 	const PICS = (CR.BUFFART || []).map((p) => ({ name: p.name, side: p.side, w: p.w, h: p.h, rgb: Int16Array.from(b64(p.rgb)) }));
 	const down2 = (a, w, h) => {                               // a 2x-downsampled copy (the mean of each 2 x 2 block)

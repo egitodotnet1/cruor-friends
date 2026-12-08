@@ -3,7 +3,7 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.3.3";
+	CR.VERSION = "0.3.4";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",
@@ -16,6 +16,12 @@
 		"predict: cannot find your action bar on screen (is it hidden or covered?)": "previsão: não encontro sua barra de ação na tela (está escondida ou coberta?)",
 		"predict: your marked bars are not where the action bar is; reading the one found on screen": "previsão: suas barras marcadas não estão onde está a barra de ação; lendo a que achei na tela",
 		"{0} of {1} slots on your bar are not known: take its picture again out of combat (My bars)": "{0} de {1} espaços da sua barra não são conhecidos: tire a foto dela de novo fora de combate (Minhas barras)",
+		"adren: {0}% ok": "adren: {0}% ok", "adren: not found (last value kept)": "adren: não encontrada (último valor mantido)",
+		"adren: not found (counted as 0 %)": "adren: não encontrada (conta como 0 %)", "bar: {0} of {1} slots named": "barra: {0} de {1} espaços conhecidos",
+		"Spell: Incite Fear": "Feitiço: Incite Fear", "Spell: Exsanguinate": "Feitiço: Exsanguinate",
+		"predict: waiting for a fight (your bars moved on screen: Cruor follows them; mark them again in My bars to keep it)": "previsão: esperando uma luta (suas barras mudaram de lugar na tela: o Cruor as acompanha; marque de novo em Minhas barras para guardar)",
+		"Could not copy inside Alt1: use Save as a file.": "Não deu para copiar dentro do Alt1: use Salvar como arquivo.", "Save as a file": "Salvar como arquivo",
+		"Saved to your Downloads folder (or Alt1 asks where).": "Salvo na pasta Downloads (ou o Alt1 pergunta onde).", "the report and the predict log as a text file": "o relatório e o registro da previsão num arquivo de texto",
 		"Play": "Jogar", "Rotations": "Rotações", "My bars": "Minhas barras", "Look": "Visual", "Help": "Ajuda",
 		"All": "Todas", "Magic": "Magia", "Ranged": "Distância", "Melee": "Corpo a corpo", "Other": "Outras", "Mine": "Minhas",
 		"standing by": "aguardando", "open this page inside Alt1": "abra esta página dentro do Alt1", "mark your action bar (My bars)": "marque sua barra de ação (Minhas barras)",
@@ -120,7 +126,6 @@
 		"Only {0} looks a second at your bar (the game is drawing few frames, or Alt1's capture is slow): presses can be missed.":
 			"Só {0} olhadas por segundo na sua barra (o jogo está desenhando poucos quadros, ou a captura do Alt1 está lenta): apertos podem passar despercebidos.",
 		"Copy it": "Copiar", "Copied: paste it in a message.": "Copiado: cole em uma mensagem.",
-		"Could not copy by itself: click in the box, Ctrl+A, Ctrl+C.": "Não deu para copiar sozinho: clique na caixa, Ctrl+A, Ctrl+C.",
 		"Special attacks: choose \"Weapon Special Attack\" or \"Essence of Finality\" on the slot of that ability itself. Leave weapons, necklaces and other items on \"nothing, or an item\".":
 			"Ataques especiais: escolha \"Weapon Special Attack\" ou \"Essence of Finality\" no espaço da própria habilidade. Deixe armas, colares e outros itens em \"nada, ou um item\".",
 		"Few abilities on this bar, so its icon size, spacing and left edge were copied from your first bar. Check the boxes with \"Test on screen\".":
