@@ -9,10 +9,13 @@
 (function () {
 	const CR = (window.CR = window.CR || {});
 	const FULL_PX = 101;                                        // gold pixels of a full bar at 34 px icons
-	const isGold = (r, g, b) => r > 170 && g > 110 && b < 90;
+	// 0.4.7 (his Felca frame at the Christmas area, 12-08 17:12: lime-green ground (153, 171, 52) passed the end-blend rule below and, 98
+	// px long, out-filled his real 9 % bar, so the card said 100 %): the bar's gold is always redder than green (29,547 fill pixels on 248
+	// real frames: red - green >= 3; that grass: -18)
+	const isGold = (r, g, b) => r > 170 && g > 110 && b < 90 && r > g;
 	// 0.3.4 (SONET's live run: at the game's 100 % the 101st pixel is the bar end's blend, (176, 151, 94), so a full bar read 99 and a
 	// 100 % ultimate was never allowed): the fill also takes that blend
-	const isFill = (r, g, b) => isGold(r, g, b) || (r >= 150 && g >= 120 && b <= 110 && r - b >= 50);
+	const isFill = (r, g, b) => isGold(r, g, b) || (r >= 150 && g >= 120 && b <= 110 && r - b >= 50 && r > g);
 	// CRUOR's life reader (CRUOR's life reader) takes r > 140, g < 70, b < 70. On the other account's interface (12-07 screenshot) the bar's
 	// top rows are a lighter red (244, 122, 90): "much redder than green and blue" takes both and never the gold adrenaline (241, 191, 44).
 	const isRed = (r, g, b) => r > 140 && r - g >= 70 && r - b >= 80;
@@ -24,7 +27,7 @@
 	//   life (0.3.0): red, from frame + 3, 100 px, value = the last red pixel's place, as CRUOR's read_hp (life points 0-100 %).
 	const KINDS = {
 		// a full track = 110 (100-110 %, the overcap cannot be told apart); one pixel short of it = 100 (the game's 99.5-100 %)
-		adren: { fill: isFill, run: isGold, off: 2, first: 2, len: 101, value: (n, last, len) => (n >= len ? 110 : (n >= len - 1 ? 100 : Math.min(100, Math.round((n * FULL_PX / len) * 10) / 10))) },
+		adren: { fill: isFill, run: isGold, off: 2, first: 2, len: 101, pair: true, value: (n, last, len) => (n >= len ? 110 : (n >= len - 1 ? 100 : Math.min(100, Math.round((n * FULL_PX / len) * 10) / 10))) },
 		life: { fill: isRed, off: 3, first: 4, len: 100, mid: true, value: (n, last, len) => Math.max(0, Math.min(100, Math.round(((last + 1) * 100 / len) * 10) / 10)) },
 	};
 	// px(x, y) -> [r, g, b] over a w x h picture. Returns { y, xl, len } (xl = the light frame pixel at the bar's left end) or null.
@@ -44,9 +47,19 @@
 					const p = px(xl + K.off + i, y);
 					if (K.fill(p[0], p[1], p[2])) { if (end) { other++; } else { n++; } } else if (isDark(p[0], p[1], p[2])) { end = 1; } else if (!end && i < K.first - K.off + 1) { n++; } else { other++; }
 				}
-				if (n >= 3 && other <= 3 && n > bestN) { best = { y, xl, len: measure(px, w, y, xl, len, K) }; bestN = n; }
+				if (n >= 3 && other <= 3 && !K.pair && n > bestN) { best = { y, xl, len: measure(px, w, y, xl, len, K) }; bestN = n; }
 				if (n >= 3 && other <= 3) { rows.push([y, xl, n]); }
 			}
+		}
+		// 0.4.7, adrenaline (pair): the bar is several pixel rows tall, so a row counts only when the row right above or below it starts at
+		// the same left end too (on 248 real frames the chosen row always had one; the Christmas grass streak had none). Among those, the
+		// most fill wins, the first in reading order on a tie, as before
+		if (K.pair) {
+			const at = new Set(rows.map((r) => r[0] + "," + r[1]));
+			for (const r of rows) {
+				if (r[2] > bestN && (at.has((r[0] - 1) + "," + r[1]) || at.has((r[0] + 1) + "," + r[1]))) { best = { y: r[0], xl: r[1] }; bestN = r[2]; }
+			}
+			if (best) { best.len = measure(px, w, best.y, best.xl, len, K); }
 		}
 		// life: the middle of the rows that read as fully as the best one (its top rows are lighter, its bottom ones darker), the row
 		// CRUOR reads (625 on his client = 120 on the recording), and the anchor hud.js measures the action bar from
