@@ -132,6 +132,16 @@
 		try { localStorage.setItem(DEC_KEY, JSON.stringify(d)); } catch (e) { /* storage full: the log is kept in memory only */ }
 	}
 	const predictOn = () => st.data.look.predict !== false && st.data.bars.length > 0 && A.has();
+	// 0.4.9 (his ask 12-08: "predict should run this in a loop"): the rotation Predict runs, or null = the planner (best next ability).
+	// look.predictRot: "auto" = his Felca endgame rotation on a magic / Felca profile, else the planner; "" = always the planner; a name = that rotation.
+	const ROT_LOOP = "Sample - Magic: Felca endgame 1-min (loop)";
+	function predictRot() {
+		const v = st.data.look.predictRot;
+		if (v === "") { return null; }
+		if (v && v !== "auto") { return st.data.combos[v] ? v : null; }
+		const magic = predictor.style === "magic" || /felca/i.test(st.profileName(st.profileId) || "");
+		return magic && st.data.combos[ROT_LOOP] ? ROT_LOOP : null;
+	}
 	let brain = null, loopT = null, tab = "play", playSet = null, playPart = 0, flash = "";
 	function wire() {
 		brain = new CR.Brain({ slotOf: CR.slotOf, lang });
@@ -146,6 +156,9 @@
 	}
 	function loop() {
 		loopT = null;
+		// 0.4.9: "auto" learns the bar's style from the planner's first looks; once it is magic, Predict hands over to the loop
+		// (loopT is held for that call so follow() does not start a second look loop from inside this one)
+		if (!brain.following && predictOn() && predictRot()) { loopT = -1; startPredict(); loopT = null; }
 		// Keep looking until the last press has been named (the look for its number ends up to 0.9 s after the bar went dark): without
 		// this, the last press of a rotation that does not start over was never checked, and a wrong one counted as right.
 		const predicting = !brain.following && predictOn();
@@ -160,7 +173,9 @@
 		}
 		reader.sample(CR.now());
 		if (brain.following) { brain.idle(reader.lastBusy); }
-		P.setState(brain.following ? brain.state() : predictState());
+		let bs = brain.following ? brain.state() : null;
+		if (bs && brain.viaPredict) { bs = Object.assign({}, bs, { title: `${T("Predict")} · ${T("loop")} · ${bs.title}` }); }
+		P.setState(brain.following ? bs : predictState());
 		// A look every `period` from start to start, not `period` after the look ended: a capture that waits for the game's next frame
 		// (Alt1's OpenGL capture) then no longer slows the pace twice. At least 15 ms stay free for the page itself.
 		const period = Math.max(55, Math.min(1000, A.interval()));
@@ -258,12 +273,23 @@
 	}
 	function clearHealth() { const el = $("health"); if (el) { el.textContent = ""; } }
 	// start looking for predict when nothing else runs (it stops by itself when switched off or when a rotation is followed)
-	function startPredict() { if (!loopT && !brain.following && predictOn()) { predictBars = ""; hudT = -1e9; loop(); } }
-	function follow() {
+	function startPredict() {
+		if (brain.following || !predictOn()) { return; }
+		const rot = predictRot();
+		if (rot) { playSet = rot; playPart = 0; follow(true); return; }        // 0.4.9: Predict = this rotation, in a loop
+		if (!loopT) { predictBars = ""; hudT = -1e9; loop(); }
+	}
+	// Predict switched off: a rotation Predict was running stops too (one the player followed by hand keeps going)
+	function predictOff() {
+		if (brain.following && brain.viaPredict) { brain.stop(); }
+		if (!brain.following) { P.setState(null); P.clear(); }
+	}
+	function follow(viaPredict) {
 		const combo = st.data.combos[playSet];
 		if (!combo) { return; }
 		if (!st.data.bars.length) { flash = T("Mark your action bar first (My bars): Cruor follows you by watching it."); render(); return; }
-		brain.loop = st.data.look.loop !== false;
+		brain.viaPredict = viaPredict === true;
+		brain.loop = brain.viaPredict || st.data.look.loop !== false;           // Predict's rotation always starts over
 		brain.idleRestart = Number(st.data.look.idleRestart) || 0;
 		reader.setBars(st.readerBars());
 		if (!brain.follow(combo, playPart)) { flash = T("This part has no presses in it."); render(); return; }
@@ -281,12 +307,43 @@
 		const L = st.data.look;
 		L.predict = L.predict === false;
 		st.save();
-		if (L.predict) { startPredict(); } else if (!brain.following) { P.setState(null); P.clear(); }
+		if (L.predict) { startPredict(); } else { predictOff(); }
 		P.toast(L.predict ? T("Predict ON") : T("Predict OFF"), L.predict);
 		render();
 		return true;
 	}
-	function stop() { brain.stop(); P.setState(null); P.clear(); render(); startPredict(); }
+	// Stop on Predict's own rotation = Predict OFF (else it would start the same rotation again at once)
+	function stop() {
+		if (brain.following && brain.viaPredict) { st.data.look.predict = false; st.save(); P.toast(T("Predict OFF"), false); }
+		brain.stop(); P.setState(null); P.clear(); render(); startPredict();
+	}
+	// 0.4.8: '2' and '-' are kept as plain functions so the window's own keys and the optional key watcher
+	// and Predict's loop (0.4.9) run the same code instead of two copies.
+	function keyPredict() {
+		const L = st.data.look;
+		L.predict = true;
+		st.save();
+		if (brain.following) { brain.stop(); P.setState(null); P.clear(); }
+		startPredict();
+		P.toast(T("Predict ON"), true);
+		render();
+	}
+	// the '-' combo this account's style points at, or null when that combo is not in this profile at all
+	function keyFollowTarget() {
+		const isMagic = predictor.style === "magic" || /felca/i.test(st.profileName(st.profileId) || "");
+		// 0.4.9: on magic the endgame loop (his 12-08 picture) comes first; the older Tumeken sample stays as the fallback
+		const list = isMagic ? [ROT_LOOP, "Sample - Magic: Felca Tumeken 1-min (-)"] : ["Sample - Ranged: dark bow opener"];
+		return list.find((n) => st.data.combos[n]) || null;
+	}
+	function keyFollow() {
+		const target = keyFollowTarget();
+		if (!target) { return false; }
+		// Predict is already running this rotation: '-' puts it back at step 1 (stopping it would only restart it)
+		if (brain.following && brain.viaPredict && brain.combo && brain.combo.set === target) { follow(true); P.toast(T("Back to step 1"), true); return true; }
+		if (brain.following && brain.combo && brain.combo.set === target) { stop(); }
+		else { playSet = target; playPart = 0; follow(); }
+		return true;
+	}
 	// the stored data was replaced as a whole (a backup restored): nothing on screen may keep pointing at the old data
 	// 0.3.7: another account picked for this window: its bars, its learned names; the predictor and the bar finder start over
 	function switchProfile(id) {
@@ -385,7 +442,7 @@
 					combo.parts.map((p, i) => h("option", { value: i, selected: i === playPart }, `${T("from")} ${p.name}`))) : null));
 			out.push(h("div", { class: "row" },
 				on ? btn(T("Stop"), stop, "stop") : btn(T("Follow"), follow, "go"),
-				btn(T("Restart"), follow, "", T("Back to the first step")),
+				btn(T("Restart"), () => follow(brain.following && brain.viaPredict), "", T("Back to the first step")),
 				btn("◀", () => { brain.nudge(-1); }, "mini", T("One step back")), btn("▶", () => { brain.nudge(1); }, "mini", T("Skip one step")),
 				h("span", { class: "dim" }, on ? T("It moves on as you press each step.") : "")));
 			const note = lang() === "pt" && combo.note_pt ? combo.note_pt : combo.note;
@@ -400,8 +457,16 @@
 		const L = st.data.look;
 		out.push(h("h3", {}, T("Predict")),
 			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.predict !== false,
-				onchange: (e) => { L.predict = e.target.checked; st.save(); if (L.predict) { startPredict(); } else if (!brain.following) { P.setState(null); P.clear(); } render(); } }),
+				onchange: (e) => { L.predict = e.target.checked; st.save(); if (L.predict) { startPredict(); } else { predictOff(); } render(); } }),
 				T("with no rotation followed, frame my best next ability"))),
+			// 0.4.9: what Predict runs. "auto" = the Felca endgame loop on a magic / Felca profile, else the planner.
+			h("div", { class: "row" }, T("Predict runs"), h("select", { class: "grow", onchange: (e) => {
+				L.predictRot = e.target.value; st.save();
+				if (brain.following && brain.viaPredict) { brain.stop(); P.setState(null); P.clear(); }
+				startPredict(); render(); } },
+				h("option", { value: "auto", selected: (L.predictRot || "auto") === "auto" }, T("auto: the endgame loop on magic, else best next ability")),
+				h("option", { value: "", selected: L.predictRot === "" }, T("best next ability (planner)")),
+				...st.names().map((n) => h("option", { value: n, selected: L.predictRot === n }, `${T("loop")}: ${n}`)))),
 			h("p", { class: "dim" }, T("Gold = the best ability ready now on your bar; purple = the other choice when the gold one is an ultimate. A rotation you follow always comes first.")),
 			h("p", { class: "dim" }, T("Hotkey: Alt+1 with the mouse over one of your marked bars switches predict on or off.")),
 			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.magic2 !== false, onchange: (e) => { L.magic2 = e.target.checked; st.save(); predictor.magic2 = L.magic2; render(); } }),
@@ -907,27 +972,14 @@
 			if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) { return; }
 			const tg = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : "";
 			if (tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT") { return; }
-			if (e.key === "2") {
-				e.preventDefault();
-				const L = st.data.look;
-				L.predict = true;
-				st.save();
-				if (brain.following) { brain.stop(); P.setState(null); P.clear(); }
-				startPredict();
-				P.toast(T("Predict ON"), true);
-				render();
-				return;
-			}
+			if (e.key === "2") { e.preventDefault(); keyPredict(); return; }
 			if (e.key !== "-") { return; }
-			const isMagic = predictor.style === "magic" || /felca/i.test(st.profileName(st.profileId) || "");
-			const target = isMagic ? "Sample - Magic: Felca Tumeken 1-min (-)" : "Sample - Ranged: dark bow opener";
-			if (!st.data.combos[target]) { return; }
-			e.preventDefault();
-			if (brain.following && brain.combo && brain.combo.set === target) { stop(); }
-			else { playSet = target; playPart = 0; follow(); }
+			if (keyFollow()) { e.preventDefault(); }
 		});
 		window.addEventListener("beforeunload", () => { try { P.clear(); } catch (e) { /* closing */ } });
 	}
-	CR.ui = { alt1pressed: onAlt1, render, follow, stop, report, state: { ed, bw }, setTab: (t) => { tab = t; render(); }, pick: (name, part) => { playSet = name; playPart = part | 0; } };
+	CR.ui = { alt1pressed: onAlt1, render, follow, stop, report, state: { ed, bw }, setTab: (t) => { tab = t; render(); }, pick: (name, part) => { playSet = name; playPart = part | 0; },
+		// 0.4.8: the same two shortcuts, callable from outside this file; armed() = Predict is on (the app's Alt+1 state).
+		keys: { predict: keyPredict, follow: keyFollow, target: keyFollowTarget, armed: () => st.data.look.predict !== false || !!brain.following } };
 	if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", start); } else { start(); }
 })();

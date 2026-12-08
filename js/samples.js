@@ -39,14 +39,29 @@ CR.SAMPLES = [
 		note_pt: "Igual ao '-' do CRUOR no perfil 'felca': Tumeken's Resplendence, especial do FSoA, Runic Charge e Legatus EoF.",
 		text: "Greater Sunshine > Runic Charge > Greater Sonic Wave > Greater Concentrated Blast > Dragon Breath > Tsunami > FSoA special > Asphyxiate > Wild Magic > Greater Concentrated Blast > Omnipower > Wild Magic > Legatus EoF > Greater Concentrated Blast > Dragon Breath > Wild Magic > Greater Concentrated Blast > Asphyxiate > Runic Charge > Greater Concentrated Blast > Wild Magic > Combust > Greater Concentrated Blast > Wild Magic > Dragon Breath > Greater Concentrated Blast > Greater Sonic Wave > Wild Magic > Asphyxiate > Greater Concentrated Blast > Combust > Dragon Breath",
 	},
+	{
+		// 0.4.9: his picture "Example (1 minute)", 12-08 = the PvME endgame rotation (FSoA, Tumeken's Resplendence), with the Roar of Awakening
+		// wand special swapped for his Legatus special in the Essence of Finality (Shift+S). "RC + GSonic" and "RC + GConc" are written as two
+		// steps (Runic Charge is off the global cooldown). Predict runs this in a loop on Felca (look.predictRot "auto").
+		name: "Sample - Magic: Felca endgame 1-min (loop)",
+		how: "plain names",
+		since: 3,
+		note: "PvME endgame (FSoA, Tumeken's Resplendence) with the Legatus special in the EoF in place of the Roar of Awakening special. Smoke Tendrils is a 5-tick channel. Loops back to Greater Sunshine.",
+		note_pt: "Endgame do PvME (FSoA, Tumeken's Resplendence) com o especial Legatus no EoF no lugar do especial Roar of Awakening. Smoke Tendrils canaliza 5 ticks. Volta ao Greater Sunshine.",
+		text: "Greater Sunshine > Runic Charge > Greater Sonic Wave > Greater Concentrated Blast > Dragon Breath > Tsunami > FSoA special > Asphyxiate > Wild Magic > Smoke Tendrils > Greater Concentrated Blast > Omnipower > Wild Magic > Legatus EoF > Greater Concentrated Blast > Wild Magic > Asphyxiate > Runic Charge > Greater Concentrated Blast > Wild Magic > Combust > Greater Concentrated Blast > Wild Magic > Dragon Breath > Greater Concentrated Blast > Greater Sonic Wave > Wild Magic > Asphyxiate > Greater Concentrated Blast > Combust > Dragon Breath",
+	},
 ];
+CR.SAMPLES_LEVEL = 3;
 // Put the samples in once (a player who deleted them does not get them back on the next start). "Bring the samples back" (force) adds
 // only the ones that are missing: a sample the player edited is theirs and is never overwritten.
 CR.loadSamples = function (force) {
 	const st = CR.store;
-	if ((Number(st.data.samples) || 0) >= 2 && !force) { return 0; }
+	const had = Number(st.data.samples) || 0;
+	if (had >= CR.SAMPLES_LEVEL && !force) { return 0; }
 	let n = 0;
 	for (const s of CR.SAMPLES) {
+		// 0.4.9: an upgrade adds only the samples newer than the level it had (one the player deleted earlier stays deleted)
+		if (!force && had > 0 && (s.since || 2) <= had) { continue; }
 		(s.words || []).forEach((w) => { st.data.words[CR.norm(w)] = "note"; });
 		const c = CR.parseRotation(s.text, { words: st.data.words, name: s.name });
 		c.set = s.name;
@@ -58,7 +73,7 @@ CR.loadSamples = function (force) {
 			n++;
 		}
 	}
-	st.data.samples = 2;
+	st.data.samples = Math.max(had, CR.SAMPLES_LEVEL);
 	st.save();
 	return n;
 };

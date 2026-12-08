@@ -6,7 +6,7 @@
 	const KEY = "cruor.friends.v1";
 	// railScale 110: his word after his own test (12-05), the strip "should be about 10% bigger". v = the version of these settings.
 	const LOOK = { palette: "gold_his_press", rail: true, marks: true, railDx: 0, railDy: 0, railScale: 110, overlayScale: 0, lang: "", loop: true, idleRestart: 20, predict: true, magic2: true,
-		keyIncite: "Shift+2", keyExsang: "Shift+'", v: 2 };   // 0.4.0: burst-window planner, spell keys
+		keyIncite: "Shift+2", keyExsang: "Shift+'", predictRot: "auto", v: 2 };   // 0.4.0: burst-window planner, spell keys; 0.4.9: predictRot = what Predict runs ("auto", "" = the planner, or a rotation name)
 	// combos and words are looked up by names the player (or a pasted backup) chose: they are plain lists with NO inherited names, so a
 	// rotation called "constructor" is just a rotation and cannot be mistaken for one that exists
 	const fresh = () => ({ v: 1, combos: Object.create(null), order: [], active: null, bars: [], custom: [], words: Object.create(null), look: Object.assign({}, LOOK), samples: 0 });
@@ -55,7 +55,8 @@
 				// settings saved before v2 held the strip's old size, 100: they move to 110 once
 				railScale: [75, 100, 110, 125, 150].includes(L.railScale) ? (L.railScale === 100 && !(L.v >= 2) ? 110 : L.railScale) : 110, v: 2, overlayScale: [0, 100, 125, 150, 175, 200].includes(L.overlayScale) ? L.overlayScale : 0,
 				lang: L.lang === "en" || L.lang === "pt" ? L.lang : "", loop: L.loop !== false, idleRestart: num(L.idleRestart, 0, 600, 20), predict: L.predict !== false,
-				magic2: L.magic2 !== false, keyIncite: typeof L.keyIncite === "string" ? L.keyIncite.slice(0, 16) : LOOK.keyIncite, keyExsang: typeof L.keyExsang === "string" ? L.keyExsang.slice(0, 16) : LOOK.keyExsang };
+				magic2: L.magic2 !== false, keyIncite: typeof L.keyIncite === "string" ? L.keyIncite.slice(0, 16) : LOOK.keyIncite, keyExsang: typeof L.keyExsang === "string" ? L.keyExsang.slice(0, 16) : LOOK.keyExsang,
+				predictRot: typeof L.predictRot === "string" ? L.predictRot.slice(0, 120) : LOOK.predictRot };
 		}
 		f.active = isObj(d.active) && typeof d.active.set === "string" && f.combos[d.active.set] ? { set: d.active.set, part: Math.max(0, d.active.part | 0) } : null;
 		// 0.4.5: the samples marker is a version (samples.js loads new samples once when it is below CR.loadSamples' level), so keep the

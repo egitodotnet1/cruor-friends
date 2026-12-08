@@ -168,6 +168,19 @@ CR.ABILITIES = [
   ]
  },
  {
+  "id": "smoke_tendrils",
+  "en": "Smoke Tendrils",
+  "style": "magic",
+  "k": "enhanced",
+  "icon": null,
+  "a": [
+   "smoketendrils",
+   "smoketend",
+   "tendrils"
+  ],
+  "ch": 5
+ },
+ {
   "id": "sonic_wave",
   "en": "Sonic Wave",
   "style": "magic",

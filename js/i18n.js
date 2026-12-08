@@ -3,7 +3,7 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.4.8";
+	CR.VERSION = "0.4.9";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",
@@ -11,6 +11,8 @@
 			"Dourado = a melhor habilidade pronta agora na sua barra; roxo = a outra escolha quando a dourada é uma suprema. Uma rotação que você segue sempre vem primeiro.",
 		"adrenaline {0}%": "adrenalina {0}%", "adrenaline 100+%": "adrenalina 100+%", "adrenaline not found": "adrenalina não encontrada",
 		"Predict ON": "Previsão LIGADA", "Predict OFF": "Previsão DESLIGADA",
+		"loop": "em loop", "Back to step 1": "De volta ao passo 1", "Predict runs": "A previsão usa", "auto: the endgame loop on magic, else best next ability": "auto: o loop endgame na magia, senão a melhor próxima habilidade",
+		"best next ability (planner)": "melhor próxima habilidade (planejador)",
 		"Hotkey: Alt+1 with the mouse over one of your marked bars switches predict on or off.":
 			"Atalho: Alt+1 com o mouse sobre uma das suas barras marcadas liga ou desliga a previsão.",
 		"predict: cannot find your action bar on screen (is it hidden or covered?)": "previsão: não encontro sua barra de ação na tela (está escondida ou coberta?)",
