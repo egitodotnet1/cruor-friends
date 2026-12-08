@@ -192,6 +192,9 @@
 	// (his ruling "predict is supposed to work with revolution on": the game casts basics by itself, so a press with no number is never
 	// taken for an ultimate or any other spender)
 	const NO_NUMBER_GOLD = new Set(["greater_concentrated_blast", "concentrated_blast"]);
+	// 0.4.1: the abilities Glacies has no picture of (ui.js asks for them by hand in My bars): their names come only from the player's hand
+	// tags and can never be read back from the screen
+	const NO_PICTURE = new Set(["wspec", "eof", "natural_instinct"]);
 	const msNow = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 	const ADR_KEEP = 5.0;                                      // a failed adrenaline read keeps the last good one this long, then 0 (no guess)
 	// = the book's hold_s (a just-pressed basic is out of the next press for 1 s, everything else 2.5 s)
@@ -493,8 +496,10 @@
 			const empty = this.maxLum && this.maxLum[i] < 2 * FLOOR;
 			if (empty) {
 				this.pend.delete(i); this.guess.delete(i);
-				// a name kept from an earlier day on a slot that has stayed empty for 20 s is dropped (it hopped there)
-				if (sl.ab && this.seenFor != null && this.seenFor > 20) { sl.ab = null; if (this.onFile) { this.onFile(sl.bar, sl.col, sl.bar === this.main ? this.style : "_", null, true); } }
+				// a name kept from an earlier day on a slot that has stayed empty for 20 s is dropped (it hopped there).
+				// 0.4.1 (his Felca setup 12-08: Natural Instinct greys out of combat, darker than an empty slot): a NO_PICTURE name is a hand tag
+				// that could never be read back, so a dark slot keeps it
+				if (sl.ab && !NO_PICTURE.has(sl.ab) && this.seenFor != null && this.seenFor > 20) { sl.ab = null; if (this.onFile) { this.onFile(sl.bar, sl.col, sl.bar === this.main ? this.style : "_", null, true); } }
 				return;
 			}
 			// 0.3.6, the wrong-window hint: a strong read that disagrees with a name already filed (the other account's game shows other
