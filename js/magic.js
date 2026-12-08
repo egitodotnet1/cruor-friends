@@ -48,6 +48,14 @@
 			}
 		}
 
+		// W1c: Natural Instinct is active and Sunshine is ready -> pure builders only (18% adren/GCD) to hit 100% ASAP
+		if (inNi && !inSun && has(s, "greater_sunshine") && adr < FULL) {
+			for (const id of SPENDERS) { out.exclude.push(id); }
+			out.why = "W3";
+			out.hint = "NI → build for Sunshine";
+			return out;
+		}
+
 		// W2: Hold Natural Instinct when Sunshine is > 12 s away (unless holding pushes NI past the next-but-one Sunshine).
 		if (has(s, "natural_instinct") && !inNi && typeof sunCd === "number" && sunCd > HOLD_NI_S) {
 			if (!(typeof niCd === "number" && sunCd > 60 + HOLD_NI_S)) {
@@ -164,6 +172,12 @@
 					return Object.assign(out, { pick: "greater_deaths_swiftness", why: "W1b", hint: "Death's Swiftness" });
 				}
 			}
+			if (inNi && !inDs && has(s, "greater_deaths_swiftness") && adr < FULL) {
+				for (const id of ["deadshot", "snap_shot", "rapid_fire", "wspec", "eof", "imbue_shadows", "natural_instinct"]) { out.exclude.push(id); }
+				out.why = "W3";
+				out.hint = "NI → build for Death's Swiftness";
+				return out;
+			}
 			if (has(s, "natural_instinct") && !inNi && typeof dsCd === "number" && dsCd > HOLD_NI_S) {
 				if (!(typeof niCd === "number" && dsCd > 60 + HOLD_NI_S)) { out.exclude.push("natural_instinct"); out.why = "W2"; }
 			}
@@ -204,6 +218,12 @@
 				if (has(s, "berserk")) {
 					return Object.assign(out, { pick: "berserk", why: "W1b", hint: "Berserk" });
 				}
+			}
+			if (inNi && !inZerk && has(s, "berserk") && adr < FULL) {
+				for (const id of ["overpower", "meteor_strike", "hurricane", "greater_flurry", "assault", "wspec", "eof", "natural_instinct"]) { out.exclude.push(id); }
+				out.why = "W3";
+				out.hint = "NI → build for Berserk";
+				return out;
 			}
 			if (has(s, "natural_instinct") && !inNi && typeof zerkCd === "number" && zerkCd > HOLD_NI_S) {
 				if (!(typeof niCd === "number" && zerkCd > 60 + HOLD_NI_S)) { out.exclude.push("natural_instinct"); out.why = "W2"; }

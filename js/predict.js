@@ -772,7 +772,7 @@
 			const sg = this.sticky;
 			const sgId = sg ? idOf(sg.name) : "";
 			const sgGenericBasic = /^(magic|melee|ranged)_basic$/.test(sgId);
-			const sgIsUlt = sg ? (ULTS[style] || []).includes(sg.name) : false;
+			const sgIsUlt = sg ? ((ULTS[style] || []).includes(sg.name) || sgId === "natural_instinct") : false;
 			if (this.magic2 && style === "magic" && sg && sg.style === style && !sgGenericBasic && !NO_NUMBER_GOLD.has(sgId) && !sgIsUlt) {
 				const gid = sgId, fam = CR.family ? CR.family(gid) : gid;
 				let refused = null;
