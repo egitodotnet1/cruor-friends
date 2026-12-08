@@ -15,7 +15,9 @@
 		const g = typeof st.glacial === "number" ? st.glacial : null, act = st.active || null, cd = typeof st.tsunamiCd === "number" ? st.tsunamiCd : null;
 		const need = tsunamiNeed(g), out = { tsunamiNeed: need, mark: null, rule: "S1", tsunamiFirst: false };
 		if (!act) { return out; }                                       // the active spell is unknown: never a swap mark
-		if (act === "incite" && st.tsunamiFiredAgo != null && st.tsunamiFiredAgo <= JUST_FIRED_S) { return Object.assign(out, { mark: "exsanguinate", rule: "S4" }); }
+		// S4, 12-08 revision: inside a Sunshine window stay on Incite Fear (its 5-stack Frost Surge, boosted by Sunshine); the swap comes when it ends
+		if (act === "incite" && st.tsunamiFiredAgo != null && st.tsunamiFiredAgo <= JUST_FIRED_S && !st.sunshineOn) { return Object.assign(out, { mark: "exsanguinate", rule: "S4" }); }
+		if (act === "incite" && st.sunshineOn) { return Object.assign(out, { rule: "S3" }); }
 		if (act === "incite" && cd != null && cd > OLD_CD_S) { return Object.assign(out, { mark: "exsanguinate", rule: "S6" }); }
 		if (act !== "incite" && (g || 0) > 0 && cd === 0 && st.adr >= need && st.glacialAge != null && st.glacialAge > EXPIRE_GUARD_S) {
 			return Object.assign(out, { rule: "S5", tsunamiFirst: true });

@@ -3,7 +3,7 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.3.7";
+	CR.VERSION = "0.4.0";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",
@@ -18,7 +18,11 @@
 		"{0} of {1} slots on your bar are not known: take its picture again out of combat (My bars)": "{0} de {1} espaços da sua barra não são conhecidos: tire a foto dela de novo fora de combate (Minhas barras)",
 		"adren: {0}% ok": "adren: {0}% ok", "adren: not found (last value kept)": "adren: não encontrada (último valor mantido)",
 		"adren: not found (counted as 0 %)": "adren: não encontrada (conta como 0 %)", "bar: {0} of {1} slots named": "barra: {0} de {1} espaços conhecidos",
-		"Spell: Incite Fear": "Feitiço: Incite Fear", "Spell: Exsanguinate": "Feitiço: Exsanguinate",
+		"Spell: Incite Fear ({0})": "Feitiço: Incite Fear ({0})", "Spell: Exsanguinate ({0})": "Feitiço: Exsanguinate ({0})",
+		"Sunshine": "Sunshine", "DS": "DS", "Berserk": "Berserk", "NI": "NI", "Tsunami crits": "críticos do Tsunami", "Instability": "Instabilidade", "Channelled Might": "Poder Canalizado", "Glacial": "Glacial", "Blood Tithe": "Dízimo de Sangue",
+		"Next: {0}": "Próximo: {0}", "Set by hand in My bars (Glacies has no picture of them): {0}": "Defina à mão em Minhas barras (o Glacies não tem imagem delas): {0}", "Opener: {0}": "Abertura: {0}",
+		"30s burst planner: open with Sunshine / DS / Berserk / NI and maximize window DPS": "planejador 30s: abrir com Sunshine / DS / Berserk / NI e maximizar dano na janela",
+		"my keys: Incite Fear": "minhas teclas: Incite Fear", "Exsanguinate": "Exsanguinate",
 		"predict: waiting for a fight (your bars moved on screen: Cruor follows them; mark them again in My bars to keep it)": "previsão: esperando uma luta (suas barras mudaram de lugar na tela: o Cruor as acompanha; marque de novo em Minhas barras para guardar)",
 		"Could not copy inside Alt1: use Save as a file.": "Não deu para copiar dentro do Alt1: use Salvar como arquivo.", "Save as a file": "Salvar como arquivo",
 		"Saved to your Downloads folder (or Alt1 asks where).": "Salvo na pasta Downloads (ou o Alt1 pergunta onde).", "the report and the predict log as a text file": "o relatório e o registro da previsão num arquivo de texto",

@@ -82,7 +82,7 @@
 		panel(active ? s : null, ticks);
 		if (!CR.A.canOverlay()) { return; }
 		const L = look();
-		const key = active ? JSON.stringify([s.idx, s.n, ticks, s.alt && s.alt.rect, s.steps.map((x) => [x.name, x.rect, x.gear]), (s.extras || []).map((w) => w.rect), (s.swaps || []).map((w) => [w.name, w.rect]),
+		const key = active ? JSON.stringify([s.idx, s.n, ticks, !!s.pending, s.alt && s.alt.rect, s.steps.map((x) => [x.name, x.rect, x.gear]), (s.extras || []).map((w) => w.rect), (s.swaps || []).map((w) => [w.name, w.rect]),
 			L.marks, L.palette, K()]) : "idle";
 		if (key === lastKey && Date.now() - lastDrawAt < 1200) { drawRail(); return; }   // nothing new on the bar (the shapes live 2 s)
 		lastKey = key; lastDrawAt = Date.now();
@@ -195,7 +195,8 @@
 		for (const w of (s.swaps || [])) { if (w.rect) { putMark(w.rect, "swap", pal); } }                           // swap this first: an ember ring
 		for (const w of (s.extras || [])) { if (w.rect) { putMark(w.rect, "guard", pal); } }                         // predict: a defensive, food, Vital Drain: a blue ring
 		if (!nx.rect) { return; }
-		putMark(nx.rect, ticks === 0 ? "closed" : `next_lit${Math.max(0, Math.min(2, 3 - ticks))}`, pal);
+		// 0.3.8: pressed, not confirmed yet: the gold slot shows the dim ring ("pressed?") until its own number confirms it, up to 1.2 s
+		putMark(nx.rect, s.pending ? "busy" : (ticks === 0 ? "closed" : `next_lit${Math.max(0, Math.min(2, 3 - ticks))}`), pal);
 		if (nx.gear) { putMark(nx.rect, "pip", pal); }
 	}
 	function drawPlain(s, ticks) {                        // an Alt1 without overLayImage: the same place as a plain outline

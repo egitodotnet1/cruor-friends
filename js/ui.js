@@ -177,6 +177,7 @@
 			if (buffs && sz.w) { predictor.setBuffs(buffs.read((x, y, w, h) => A.capture(x, y, w, h), sz.w, sz.h, now)); }
 			if (stacks && buffs) { const g = stacks.read(buffs, (x, y, w, h) => A.capture(x, y, w, h), now); predictor.setSpells({ glacial: g, glacialRose: stacks.rose > -1e8 ? stacks.rose : null }); }
 		}
+		predictor.magic2 = st.data.look.magic2 !== false;
 		const s = predictor.state(reader, now, adrV, lifeV);
 		// 0.3.5: every slot predict has named may name a press (the rest still count for the sweep)
 		const wf = predictor.slots.map((x) => (!x.ab ? 2 : (x.ab === "wspec" || x.ab === "eof" ? 2 : 1))), wk = wf.join("");
@@ -188,7 +189,7 @@
 		if (nn !== namedSeen && tab === "play" && now - namedDrawn >= 1) { namedSeen = nn; namedDrawn = now; render(); }
 		// a spell swap the bar has no slot for: the toast says which spell, once each time it changes
 		const note = s && s.spellNote ? s.spellNote : null;
-		if (note !== spellToast) { spellToast = note; if (note) { P.toast(note === "incite_fear" ? T("Spell: Incite Fear") : T("Spell: Exsanguinate"), true); } }
+		if (note !== spellToast) { spellToast = note; if (note) { const L2 = st.data.look; P.toast(note === "incite_fear" ? T("Spell: Incite Fear ({0})", L2.keyIncite) : T("Spell: Exsanguinate ({0})", L2.keyExsang), true); } }
 		if (!s) { idleTexts(); }
 		return s ? Object.assign({}, s, { title: `${T("Predict")} · ${T(s.title)} · ${ad}` }) : null;
 	}
@@ -208,6 +209,13 @@
 			el.append(h("span", { class: "bad" }, T("Is this {0}?", st.profileName(guess)) + " "), h("button", { class: "mini", onclick: () => switchProfile(guess) }, T("switch")), " · ");
 		} else if (other) { el.append(h("span", { class: "bad" }, T("Another game window? Open Cruor from the Alt1 toolbar of the game you play.")), " · "); }
 		el.append(h("span", { class: adrV != null ? "" : "bad" }, a), " · " + T("bar: {0} of {1} slots named", named, predictor.slots.length));
+		// 0.3.8: the buffs predict counts (from presses it saw confirmed), and the window coming
+		const ls2 = predictor.last, bl = ls2 && ls2.buffs ? ls2.buffs : [];
+		if (bl.length) {
+			const nm = { greater_sunshine: T("Sunshine"), greater_deaths_swiftness: T("DS"), berserk: T("Berserk"), natural_instinct: T("NI"), tsunami: T("Tsunami crits"), wspec: T("Instability"), might: T("Channelled Might"), glacial: T("Glacial"), tithe: T("Blood Tithe") };
+			el.append(h("div", { class: "buffs" }, bl.map((b) => h("span", { class: "buff" }, `${nm[b.id] || b.id} ${b.stacks != null ? "x" + b.stacks : b.left + " s"}`))));
+		}
+		if (ls2 && ls2.nextHint) { el.append(h("div", {}, T("Next: {0}", ls2.nextHint))); }
 	}
 	// 0.3.5 (SONET's live run: the alt1://openapp link attached Cruor to the OTHER account's game, with no word said): where the game window
 	// was when the bars were marked; a game window now somewhere else, or of another size, gets a plain warning in the health line.
@@ -299,7 +307,8 @@
 		P.idleTitle = T("standing by");
 		P.idleLine = !A.has() ? T("open this page inside Alt1") : (!st.data.bars.length ? T("mark your action bar (My bars)")
 			: (st.data.look.predict === false ? T("no rotation running")
-				: (hudMsg === "none" ? T("predict: cannot find your action bar on screen (is it hidden or covered?)")
+				: (predictor.opener ? T("Opener: {0}", predictor.opener)
+				: hudMsg === "none" ? T("predict: cannot find your action bar on screen (is it hidden or covered?)")
 					: (hudMsg === "found" ? T("predict: your marked bars are not where the action bar is; reading the one found on screen")
 						: (hudMsg === "moved" ? T("predict: waiting for a fight (your bars moved on screen: Cruor follows them; mark them again in My bars to keep it)") : T("predict: waiting for a fight"))))));
 	}
@@ -314,7 +323,7 @@
 		const keep = v.scrollTop;
 		v.replaceChildren(...({ play: viewPlay, rot: viewRot, bars: viewBars, look: viewLook, help: viewHelp }[tab])());
 		v.scrollTop = keep;
-		$("foot").textContent = st.ok ? `Cruor ${CR.VERSION} · ${T("reads the screen and draws on it; presses nothing")}` : T("Your changes could not be saved (Alt1's storage is full or switched off).");
+		$("foot").textContent = st.ok ? `Glacies ${CR.VERSION} · ${T("reads the screen and draws on it; presses nothing")}` : T("Your changes could not be saved (Alt1's storage is full or switched off).");
 		$("foot").className = st.ok ? "" : "bad";
 		if (!brain.following && !loopT) { P.setState(null); }
 	}
@@ -334,6 +343,10 @@
 		if (!brain.following && st.data.look.predict !== false && predictor.slots.length) {
 			const u = predictor.unknown(reader);
 			if (u && u.n) { out.push([false, T("{0} of {1} slots on your bar are not known: take its picture again out of combat (My bars)", u.n, u.of)]); }
+			// 0.3.8 (SONET's Felca runs: the FSOA special was never offered): Cruor has no picture of the special attacks or of Natural Instinct,
+			// so those slots are known only when set by hand
+			const noPic = ["wspec", "eof", "natural_instinct"].filter((id) => !predictor.slots.some((x) => x.ab === id));
+			if (predictor.style === "magic" && noPic.length) { out.push([false, T("Set by hand in My bars (Glacies has no picture of them): {0}", noPic.map((id) => abName(CR.ability(id))).join(", "))]); }
 		}
 		if (brain.following) {
 			const rs = reader.status(CR.now());
@@ -388,6 +401,10 @@
 				T("with no rotation followed, frame my best next ability"))),
 			h("p", { class: "dim" }, T("Gold = the best ability ready now on your bar; purple = the other choice when the gold one is an ultimate. A rotation you follow always comes first.")),
 			h("p", { class: "dim" }, T("Hotkey: Alt+1 with the mouse over one of your marked bars switches predict on or off.")),
+			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.magic2 !== false, onchange: (e) => { L.magic2 = e.target.checked; st.save(); predictor.magic2 = L.magic2; render(); } }),
+				T("30s burst planner: open with Sunshine / DS / Berserk / NI and maximize window DPS"))),
+			h("div", { class: "row" }, T("my keys: Incite Fear"), h("input", { class: "key", value: L.keyIncite, onchange: (e) => { L.keyIncite = e.target.value.trim().slice(0, 16); st.save(); } }),
+				T("Exsanguinate"), h("input", { class: "key", value: L.keyExsang, onchange: (e) => { L.keyExsang = e.target.value.trim().slice(0, 16); st.save(); } })),
 			h("h3", {}, T("When it runs")),
 			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.loop !== false, onchange: (e) => { L.loop = e.target.checked; st.save(); brain.loop = L.loop; } }),
 				T("start over when the rotation ends"))),

@@ -158,6 +158,7 @@
 	// outside a browser (Node test harnesses that load only this file): the icon reader comes with it. In Alt1 index.html loads both first.
 	if (!CR.icons && typeof module === "object" && typeof require === "function") { try { require("./iconart.js"); require("./icons.js"); } catch (e) { /* run without pictures */ } }
 	if (!CR.spellRules && typeof module === "object" && typeof require === "function") { try { require("./spells.js"); } catch (e) { /* run without the spell rules */ } }
+	if (!CR.magicLayer && typeof module === "object" && typeof require === "function") { try { require("./magic.js"); } catch (e) { /* run without the magic layer */ } }
 	// ---- the live part: the reader's looks -> a state for the painter (0.3.0: CRUOR's Predictor.compute, from pixels) --------------------
 	const LIT = 0.82, FLOOR = 18, COMBAT_S = 6.0, HOLD_S = 2.0, PRESS_HOLD_S = 2.5, DECAY = 0.9995, TICK = 0.6, UNPAID_S = 1.5;
 	// = CRUOR's predictor LIT_MIN / DIP_MIN (12-04 17:00, "predict's own lit check"): against the icon's own picture, not a fading peak
@@ -174,6 +175,19 @@
 	// ability only after that ability has been the pick for GOLD_HOLD_S in a row, unless the gold itself was seen pressed (its number)
 	// or can no longer be pressed. (Read as 0.1 s: 0.1 ms is shorter than one look.)
 	const GOLD_HOLD_S = 0.1;
+	// 0.3.8 (spec "wait to see the press go through"): after a press, the gold waits up to PENDING_S for its own number before it moves;
+	// meanwhile it shows dimmed ("pressed?"). BEYOND CRUOR, like the magic layer and the buff timeline below.
+	// 12-08 revision: nothing confirmed by PENDING_S = the press was refused: the gold moves on and that ability is left out PARK_S
+	// (= CRUOR's refused-press rule, REFUSED_S 1.0 / PARK_S 8.0: no sweep REFUSED_S after the press was due = not taken, then parked 8 s). The app sees
+	// no key press, so its clock starts at the sweep; a gold with no sweep at all is refused REFUSED_S + PENDING_S after it was due.
+	const PENDING_S = 1.5, REFUSED_S = 1.0, PARK_S = 8.0;
+	// 0.4.0 the self-buff timeline, from confirmed presses (their own number): seconds each lasts, and each ability's cooldown
+	const BUFF_S = { greater_sunshine: 30, greater_deaths_swiftness: 30, berserk: 26, natural_instinct: 20.4, tsunami: 30.6, wspec: 30 };
+	const COOL_S = { greater_sunshine: 60, greater_deaths_swiftness: 60, berserk: 60, natural_instinct: 120, tsunami: 60, wspec: 60 };
+	// 0.3.8 BEYOND CRUOR (SONET's Felca runs: Tsunami, Wild Magic and Sunshine sat at 0.75-0.80 of the wiki picture's brightness while lit,
+	// under CRUOR's 0.82, so they read "dark" and were never offered): the lit check's reference is the picture's own brightness, or the
+	// brightest this slot has been (no countdown on it) when its icon is a darker version of the picture, down to LIT_REF_MIN of it
+	const LIT_REF_MIN = 0.7;
 	// a press with no number may stand for the gold only when the gold is one of these: abilities that show no number while they work
 	// (his ruling "predict is supposed to work with revolution on": the game casts basics by itself, so a press with no number is never
 	// taken for an ultimate or any other spender)
@@ -237,12 +251,14 @@
 			this.bars = bars || []; this.slots = [];
 			this.bars.forEach((b, bi) => b.slots.forEach((s, c) => this.slots.push({ bar: bi, col: c, ab: s.ab || null, key: s.key || "", pic: s.pic || null, rect: CR.slotRect(b, c) })));
 			this.peak = new Float32Array(this.slots.length); this.wpk = new Int16Array(this.slots.length);
-			this.maxLum = new Float32Array(this.slots.length);                 // 0.3.5: the brightest each slot has ever been (an empty slot stays dark)
+			this.maxLum = new Float32Array(this.slots.length);
+			this.patchPk = new Float32Array(this.slots.length); this.prevCool = new Uint8Array(this.slots.length); this.quietN = new Uint8Array(this.slots.length); this.looksN = 0;                // 0.3.8: the brightest patch luma seen with no countdown on it
+			this.buffT = {}; this.coolT = {}; this.readySince = {}; this.lastSeenId = null; this.pendT = null; this.opener = null;                 // 0.3.5: the brightest each slot has ever been (an empty slot stays dark)
 			// the pictures at this icon size are prepared here, once, not inside a look (the first look of 0.3.1's timing test spent 66 ms on it)
 			if (CR.icons && CR.icons.has()) { for (const S of new Set(this.bars.map((b) => b.size))) { CR.icons.warm(S); } }
 			this.pressed = {}; this.sticky = null; this.last = null; this.lastOk = -1e9; this.adrHist = []; this.chan = null; this.decKey = null;
 			this.act = { adr: -1e9, life: -1e9, digits: -1e9 }; this.prevAdr = null; this.prevLife = null;
-			this.standin = {}; this.seen = {}; this.lastNoNumber = -1e9; this.cand = null; this.disagree = 0; this.roundReads = []; this.lastReads = []; this.wrongWindowAt = -1e9; this.firstLook = null; this.seenFor = 0;
+			this.standin = {}; this.parked = {}; this.refusedLs = -1e9; this.refusedLast = null; this.seen = {}; this.lastNoNumber = -1e9; this.cand = null; this.disagree = 0; this.roundReads = []; this.lastReads = []; this.wrongWindowAt = -1e9; this.firstLook = null; this.seenFor = 0;
 			this.pend = new Map(); this.guess = new Map(); this.snap = null; this.snapT = -1e9; this.matchMs = 0; this.job = null; this.adrGood = null; this.lh = [];
 			// the style bar = the marked bar with the most combat abilities (CRUOR's row 2, weapon-linked on his PC); its contents per style
 			let best = this.bars.length ? 0 : -1, bestN = 0;              // none set (bars found on screen, not recognised yet): the first
@@ -325,8 +341,23 @@
 				const sl = this.slots[si], cd = CR.icons.countdown((x, y) => rd.px(x, y), sl.rect[0], sl.rect[1], sl.rect[2], sl.ab || abId);
 				if (cd != null && cd < CR.icons.COUNTDOWN_MIN_PX) { return; }
 			}
+			this.confirm(ts, abId);
+		}
+		// a press of abId at ts, confirmed by its own number: the hold, the buff timeline, the channel, the unpaid cost
+		confirm(ts, abId) {
 			delete this.standin[abId];
+			const fam = CR.family ? CR.family(abId) : abId;
+			delete this.parked[fam];
 			this.seen[abId] = ts;                                              // a press of it shown by its own number
+			this.lastSeenId = fam;
+			if (BUFF_S[fam]) {
+				const dur = fam === "greater_sunshine"
+					? (abId === "sunshine" ? 30 : 37.8)
+					: (fam === "greater_deaths_swiftness" ? (abId === "deaths_swiftness" ? 30 : 37.8) : BUFF_S[fam]);
+				this.buffT[fam] = ts + dur;
+			}
+			if (COOL_S[fam]) { this.coolT[fam] = ts + COOL_S[fam]; }
+			if (fam === "asphyxiate") { this.buffT.might = ts + 4.8 + 9; this.mightFrom = ts + 4.8; }
 			this.pressed[abId] = ts;
 			if (CHANNEL_TICKS[abId]) { this.chan = { start: ts, end: ts + CHANNEL_TICKS[abId] * TICK }; }
 			if (abId === "tsunami") { this.tsunamiAt = ts; }
@@ -486,7 +517,7 @@
 			if (sl.ab || r === undefined) { if (this.pend.get(i) !== id) { this.pend.set(i, id); return; } }
 			this.pend.delete(i);
 			for (const o of this.slots) { if (o !== sl && o.bar === sl.bar && o.ab === id) { o.ab = null; } }   // an ability sits in one slot of a bar
-			sl.ab = id; this.peak[i] = 0;
+			sl.ab = id; this.peak[i] = 0; if (this.patchPk) { this.patchPk[i] = 0; }
 			if (sl.bar === this.main) { const m = this.maps.find((x) => x.style === this.style); if (m) { m.abs[sl.col] = id; } }
 			if (this.onFile) { this.onFile(sl.bar, sl.col, sl.bar === this.main ? this.style : "_", id); }
 		}
@@ -517,6 +548,7 @@
 			this.identify(reader, now);
 			const lit = new Uint8Array(n), cool = new Uint8Array(n);
 			const ls = reader.lastSweep > -1e8 ? reader.lastSweep : 0, inG = ls > 0 && now - ls < GCD + 0.15;
+			this.looksN = (this.looksN || 0) + 1;
 			const px = reader.px ? (x, y) => reader.px(x, y) : null;
 			// CRUOR's own patch on every slot this look, kept ~4 s (its _lh: the main bar's lumas of the last ~4 s)
 			const cruorPatch = litPatch() === "cruor" && px && CR.icons;
@@ -538,8 +570,10 @@
 				// = CRUOR's Predictor._main_ready: against the picture's own brightness T. Outside a global cooldown lit = LIT_MIN of it;
 				// inside one, ready = it DIPPED by DIP_MIN when the sweep began and climbs back. No picture / no history: the old test.
 				const usePatch = cruorPatch && !Number.isNaN(pl[i]);
-				const T = sl.ab && CR.icons ? (usePatch ? CR.icons.artPatch(sl.ab, sl.rect[2]) : CR.icons.artLum(sl.ab, sl.rect[2], BOX)) : null;
+				const T0 = sl.ab && CR.icons ? (usePatch ? CR.icons.artPatch(sl.ab, sl.rect[2]) : CR.icons.artLum(sl.ab, sl.rect[2], BOX)) : null;
+				const T = T0 && usePatch && this.patchPk[i] > 0 ? Math.max(LIT_REF_MIN * T0, Math.min(T0, this.patchPk[i])) : T0;
 				const vv = usePatch ? pl[i] : v, hist = usePatch ? this.lh : reader.samples;
+				if (usePatch && !cool[i] && vv > this.patchPk[i]) { this.patchPk[i] = vv; }
 				let ok = null;
 				if (T && T >= 15) {
 					const r = vv / T;
@@ -556,6 +590,15 @@
 				}
 				if (ok === null) { ok = this.peak[i] >= 2 * FLOOR && v >= LIT * this.peak[i]; }
 				lit[i] = ok && !cool[i] ? 1 : 0;
+				// 0.3.8 (SONET's outline run: the gold stayed 2.4-5 s on Asphyxiate, Impact, Omnipower and GConc after they fired, so they were
+				// pressed again): a slot whose countdown number APPEARS within 3 s after a press is that press confirmed, even when the reader's
+				// 0.3-0.9 s look missed it (a channel shows it late, a slow look misses the window)
+				// (a number seen on 2 looks in a row, after at least 2 looks without one: one flickering look is not a press)
+				const run = cool[i] ? (this.prevCool[i] >= 128 ? 129 : Math.min(127, (this.prevCool[i] & 127) + 1)) : 0;
+				const quiet = this.quietN ? this.quietN[i] : 0;
+				if (this.looksN > 2 && run === 2 && quiet >= 2 && sl.ab && ls > 0 && now - ls <= 3.0 && (this.seen[sl.ab] || -1e9) < ls - 0.2) { this.confirm(ls, sl.ab); }
+				if (this.quietN) { this.quietN[i] = cool[i] ? (run === 1 ? this.quietN[i] : 0) : Math.min(255, quiet + 1); }
+				this.prevCool[i] = run;
 			}
 			return { lit, cool, t: s.t };
 		}
@@ -588,7 +631,24 @@
 			if (!this.slots || !this.slots.length) { return null; }
 			const rd = this.readSlots(reader, now);
 			const fighting = rd && now - this.activity(reader, now) <= COMBAT_S;
-			if (!fighting) { this.sticky = null; this.last = null; return null; }
+			if (!fighting) {
+				this.sticky = null; this.last = null;
+				// 0.4.0: out-of-combat opener hint across Magic, Ranged, and Melee when adrenaline is full (>= FULL)
+				this.opener = null;
+				const st0 = rd ? (this.style || this.styleOf(rd.lit)) : null;
+				if (rd && st0 && typeof adrRead === "number" && adrRead >= FULL) {
+					const r = (id) => { const i = this.slotFor(id); return i >= 0 && rd.lit[i]; };
+					if (st0 === "magic") {
+						this.opener = r("natural_instinct") && r("greater_sunshine") ? "NI → Sunshine" : (r("greater_sunshine") ? "Sunshine" : null);
+					} else if (st0 === "ranged") {
+						this.opener = r("natural_instinct") && r("greater_deaths_swiftness") ? "NI → Death's Swiftness" : (r("greater_deaths_swiftness") ? "Death's Swiftness" : null);
+					} else if (st0 === "melee") {
+						this.opener = r("natural_instinct") && r("berserk") ? "NI → Berserk" : (r("berserk") ? "Berserk" : null);
+					}
+				}
+				return null;
+			}
+			this.opener = null;
 			const ls = reader.lastSweep > -1e8 ? reader.lastSweep : 0;
 			const chanEnd = this.chan && this.chan.end > now ? this.chan.end : 0;
 			const tg = Math.max(this.ticks.gcdEnd(now, ls), chanEnd);
@@ -609,6 +669,8 @@
 			const whyNot = (nm, k) => {
 				const id = idOf(nm), i = this.slotFor(id);
 				if (k === 0 && this.pressed[id] != null && now - this.pressed[id] < (HOLD_BOOK[id] || PRESS_HOLD_S)) { return `pressed ${(now - this.pressed[id]).toFixed(1)} s ago`; }
+				const pk = this.parked[CR.family ? CR.family(id) : id];
+				if (k === 0 && pk != null && pk > now) { return `not taken: left out ${(pk - now).toFixed(1)} s more`; }
 				if (i < 0) { return "not named on the bar"; }
 				if (cool[i]) { return "its countdown number shows"; }
 				return lit[i] ? null : "its slot is dark";
@@ -620,11 +682,63 @@
 			if (style === "magic" && CR.spellRules) {
 				const sp = this.spells || {}, fired = this.tsunamiAt != null ? now - this.tsunamiAt : null;
 				sr = CR.spellRules({ glacial: sp.glacial, tithe: sp.tithe, active: this.activeSpell(now), adr,
-					tsunamiCd: fired != null ? Math.max(0, 60 - fired) : null, tsunamiFiredAgo: fired, glacialAge: sp.glacialRose ? now - sp.glacialRose : null });
+					tsunamiCd: fired != null ? Math.max(0, 60 - fired) : null, tsunamiFiredAgo: fired, glacialAge: sp.glacialRose ? now - sp.glacialRose : null,
+					sunshineOn: !!(this.buffT && this.buffT.greater_sunshine > now) });
 				needs = { Tsunami: sr.tsunamiNeed };
 			}
 			let names = pick(style, ready, adr, { n: 5, sup, needs });
 			if (sr && sr.tsunamiFirst && ready("Tsunami", 0)) { const f = pick(style, ready, adr, { n: 5, sup, needs, first: "Tsunami" }); if (f.length) { names = f; } }
+			// 0.4.0: 30s burst-window layer (magic.js windowLayer: Magic, Ranged, Melee) when switched on
+			this.magic = null;
+			let layerFirst = null, layerEx = [];
+			if (this.magic2 && (CR.windowLayer || CR.magicLayer)) {
+				const idsByStyle = {
+					magic: ["greater_sunshine", "tsunami", "wspec", "asphyxiate", "wild_magic", "omnipower", "eof", "natural_instinct", "runic_charge",
+						"greater_concentrated_blast", "dragon_breath", "combust", "corruption_blast", "greater_sonic_wave", "impact", "greater_chain", "magic_basic"],
+					ranged: ["greater_deaths_swiftness", "natural_instinct", "imbue_shadows", "galeshot", "wspec", "eof", "deadshot", "snap_shot", "rapid_fire", "greater_ricochet", "shadow_tendrils", "snipe"],
+					melee: ["berserk", "natural_instinct", "meteor_strike", "chaos_roar", "overpower", "wspec", "eof", "hurricane", "greater_flurry", "assault", "greater_fury", "dismember"],
+				};
+				const ids = idsByStyle[style] || [];
+				const rdy = new Set(ids.filter((id) => ready(id.replace(/_/g, " "), 0)));
+				for (const id of ids) { if (rdy.has(id)) { if (this.readySince[id] == null) { this.readySince[id] = now; } } else { delete this.readySince[id]; } }
+				const left = (t) => (t ? Math.max(0, t - now) : 0);
+				const cdOf = (id) => (this.coolT[id] != null ? left(this.coolT[id]) : (rdy.has(id) ? 0 : null));
+				const stIn = {
+					adr, ready: rdy,
+					cd: { sunshine: cdOf("greater_sunshine"), ds: cdOf("greater_deaths_swiftness"), berserk: cdOf("berserk"), ni: cdOf("natural_instinct"), tsunami: cdOf("tsunami"), wspec: cdOf("wspec") },
+					buff: {
+						sunshine: left(this.buffT.greater_sunshine),
+						ds: Math.max(left(this.buffT.greater_deaths_swiftness), sup.death_swiftness ? 5 : 0),
+						berserk: left(this.buffT.berserk),
+						ni: left(this.buffT.natural_instinct),
+						tsunamiCrit: left(this.buffT.tsunami),
+						instability: left(this.buffT.wspec),
+						bbf: sup.bbf ? 5 : 0,
+						might: this.mightFrom && now >= this.mightFrom ? left(this.buffT.might) : 0,
+					},
+					gconcLast: this.lastSeenId === "greater_concentrated_blast",
+					combustLast: this.lastSeenId === "combust",
+					glacial: (this.spells || {}).glacial,
+					gconcReadyFor: this.readySince.greater_concentrated_blast != null ? now - this.readySince.greater_concentrated_blast : null,
+				};
+				const ml = CR.windowLayer ? CR.windowLayer(style, stIn) : (style === "magic" ? CR.magicLayer(stIn) : null);
+				if (ml) {
+					this.magic = ml;
+					const nameOf = (id) => {
+						if (id === "natural_instinct") { return "Natural instinct"; }
+						const e = lst.find((x) => idOf(x[0]) === id);
+						return e ? e[0] : id.replace(/_/g, " ");
+					};
+					const layerNeeds = Object.assign({ "Natural instinct": 100 }, needs || {});
+					if (ml.exclude.length || ml.pick) {
+						const ex = ml.exclude.map(nameOf);
+						layerEx = ex; layerFirst = ml.pick ? nameOf(ml.pick) : null;
+						let m = ml.pick ? pick(style, ready, adr, { n: 5, sup, needs: layerNeeds, first: nameOf(ml.pick), exclude: ex }) : [];
+						if (!m.length) { m = pick(style, ready, adr, { n: 5, sup, needs: layerNeeds, exclude: ex }); }
+						if (m.length) { names = m; }
+					}
+				}
+			}
 			if (!names.length) { return this.hold(now, due); }
 			// the gold stays until pressed (or it can no longer be pressed). A press since it became gold also ends the hold: a basic or a
 			// special shows no countdown number, so which one was pressed is not always known.
@@ -642,6 +756,44 @@
 				if (held.length && rule7(sk.name, names[0], adr, need)) { held = []; }
 				if (held.length) { names = held; heldSince = sk.t; }
 			}
+			// 0.3.8, wait to see the press go through: right after a press (a sweep), until PENDING_S, the gold stays where it was unless its own
+			// number was seen (confirmed: it moves on at once) or another ability's number was (that press is what happened). 12-08: nothing
+			// by PENDING_S = refused: it is left out PARK_S and the gold moves to the next pick (never restored). STAND-IN for a press that made
+			// no sweep at all (SONET's run O3b, Impact): a gold still unpressed REFUSED_S + PENDING_S after it was due is taken as refused too.
+			// Basics and no-number abilities are not waited for (they show no number; CRUOR's refused-press rule does not track basics either).
+			// 12-08 HIS RULING ("Yes, ultimates skip it"): ultimates (ULTS: Greater Sunshine, Tsunami) are never dimmed, refused or parked, so
+			// with Revolution ON the gold holds on Sunshine at a full bar (gate GR); test_magic.js section 3 checks both sides.
+			let pending = false;
+			const sg = this.sticky;
+			const sgId = sg ? idOf(sg.name) : "";
+			const sgGenericBasic = /^(magic|melee|ranged)_basic$/.test(sgId);
+			const sgIsUlt = sg ? (ULTS[style] || []).includes(sg.name) : false;
+			if (this.magic2 && style === "magic" && sg && sg.style === style && !sgGenericBasic && !NO_NUMBER_GOLD.has(sgId) && !sgIsUlt) {
+				const gid = sgId, fam = CR.family ? CR.family(gid) : gid;
+				let refused = null;
+				if (ls > sg.t && ls > this.refusedLs) {
+					const confirmed = (this.seen[gid] || -1e9) >= ls - 0.2, other = Object.entries(this.seen).some(([k, t]) => k !== gid && t >= ls - 0.2);
+					if (!confirmed && !other) {
+						if (now - ls < PENDING_S) {
+							const keep = pick(style, (nm, k) => (k === 0 && nm === sg.name) || ready(nm, k), adr, { n: 5, first: sg.name, sup, needs });
+							if (keep.length) { names = keep; pending = true; }
+						} else { refused = "sweep, no number"; this.refusedLs = ls; }
+					}
+				} else if (ls <= sg.t && names[0] === sg.name && now > Math.max(sg.t, this.ticks.gcdEnd(sg.t, ls), this.chan ? this.chan.end : 0) + REFUSED_S + PENDING_S) {
+					refused = "no sweep";
+				}
+				if (refused) {
+					this.parked[fam] = now + PARK_S;
+					this.refusedLast = { id: fam, t: now, why: refused };
+					this.sticky = null; this.cand = null;
+					const ex = layerEx.concat([sg.name]);
+					let m = layerFirst && layerFirst !== sg.name ? pick(style, ready, adr, { n: 5, sup, needs, first: layerFirst, exclude: ex }) : [];
+					if (!m.length) { m = pick(style, ready, adr, { n: 5, sup, needs, exclude: ex }); }
+					if (!m.length) { return this.hold(now, due); }
+					names = m;
+					this.sticky = { style, name: names[0], t: now };
+				}
+			}
 			// his ruling: the gold moves only after the new pick has held GOLD_HOLD_S, unless the old gold was pressed or cannot be pressed
 			const shown = this.sticky && this.sticky.style === style ? this.sticky.name : null;
 			if (shown && names[0] !== shown && ready(shown, 0) && adr >= (need[shown] || 0)) {
@@ -654,11 +806,17 @@
 			const altN = pick(style, ready, adr, { n: 1, sup, needs, exclude: ults.includes(names[0]) ? ults.slice() : [names[0]] })[0] || null;
 			const stepOf = (nm, i) => {
 				const id = idOf(nm), si = this.slotFor(id), s = si >= 0 ? this.slots[si] : null, a = CR.ability(id);
-				return { name: a ? CR.abilityName(a, this.lang()) : nm, cname: nm, kind: "ab", ab: id, rect: s ? s.rect : null, key: s ? s.key : "", pic: s ? s.pic : null,
+				return { name: a ? CR.abilityName(a, this.lang()) : nm, cname: nm, kind: "ab", ab: id, bar: s ? s.bar : null, col: s ? s.col : null, rect: s ? s.rect : null, key: s ? s.key : "", pic: s ? s.pic : null,
 					icon: a && a.icon ? `icons/${a.icon}` : null, fire: due + i * GCD, gear: null, tag: id === "wspec" || id === "eof" ? CR.specLabel({ kind: id }) : null, ult: ults.includes(nm) };
 			};
 			const steps = names.map(stepOf), alt = altN ? stepOf(altN, 0) : null;
 			const extras = this.extras(style, names, lifeRead, ready);
+			// 0.3.8: the layer's Runic Charge choice replaces CRUOR's rule (a blue ring on Runic Charge, with what it goes before)
+			if (this.magic && this.magic.rc && this.magic.rc.with) {
+				const ri = this.slotFor("runic_charge");
+				for (let k = extras.length - 1; k >= 0; k--) { if (extras[k].why && /empowers/.test(extras[k].why)) { extras.splice(k, 1); } }
+				if (ri >= 0 && this.slots[ri].ab && ready("runic charge", 0)) { extras.push({ name: CR.abilityName(CR.ability("runic_charge"), this.lang()), rect: this.slots[ri].rect, why: this.magic.rc.why }); }
+			}
 			// the spell swap mark: an ember ring on the bar slot holding that spell (off the gold row); none on the bar -> the card says it
 			const swaps = [];
 			let spellNote = null;
@@ -671,7 +829,8 @@
 			const sname = { magic: "Magic", ranged: "Ranged", melee: "Melee" }[style];   // ui.js puts the words in the player's language
 			this.last = { active: true, mode: "predict", plan: "Predict", title: sname, idx: 0, n: 0,
 				style, steps, alt: alt && steps[0].ult ? { name: alt.name, rect: alt.rect } : null, swaps, spellNote, extras, tick_epoch: due, adr, adrRead: readOk,
-				life: typeof lifeRead === "number" ? lifeRead : null, channel: chanEnd > now ? chanEnd : null };
+				life: typeof lifeRead === "number" ? lifeRead : null, channel: chanEnd > now ? chanEnd : null,
+				pending, refused: this.refusedLast && now - this.refusedLast.t < PARK_S && this.parked[this.refusedLast.id] > now ? this.refusedLast.id : null, magicWhy: this.magic ? this.magic.why : null, nextHint: this.magic ? this.magic.hint : null, buffs: this.buffsNow(now) };
 			this.lastOk = now;
 			return this.last;
 		}
@@ -709,6 +868,18 @@
 			if (this.onDecision) { this.onDecision(rec); }
 		}
 		// a moment with nothing ready keeps the last marks HOLD_S (CRUOR's _loop), due when the global cooldown ends
+		// the self-buff timeline now: [{ id, left }] of what is up (0.3.8, from confirmed presses)
+		buffsNow(now) {
+			const out = [];
+			for (const id of ["greater_sunshine", "greater_deaths_swiftness", "berserk", "natural_instinct", "tsunami", "wspec", "might"]) {
+				const t = this.buffT[id];
+				if (t && t > now && (id !== "might" || (this.mightFrom && now >= this.mightFrom))) { out.push({ id, left: Math.round(t - now) }); }
+			}
+			const sp = this.spells || {};
+			if (typeof sp.glacial === "number" && sp.glacial > 0) { out.push({ id: "glacial", stacks: sp.glacial }); }
+			if (typeof sp.tithe === "number" && sp.tithe > 0) { out.push({ id: "tithe", stacks: sp.tithe }); }
+			return out;
+		}
 		hold(now, due) {
 			if (this.last && now - this.lastOk < HOLD_S) {
 				return due == null ? this.last : Object.assign({}, this.last, { tick_epoch: due, steps: this.last.steps.map((x, i) => Object.assign({}, x, { fire: due + i * GCD })) });

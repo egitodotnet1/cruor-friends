@@ -1,6 +1,6 @@
 {
-	"appName": "Cruor",
-	"description": "Cruor (friends' test): follows a rotation you typed and marks your next ability on your own action bar, tick by tick. It only looks at the game and draws on it: it never presses anything.",
+	"appName": "Glacies",
+	"description": "Glacies: standalone Alt1 visual rotation & PvM predict suite. Reads your action bar and draws tick-perfect golden outlines on top of the game; never sends keyboard or mouse input.",
 	"appUrl": "./index.html",
 	"configUrl": "./appconfig.json",
 	"iconUrl": "./icon.png",
