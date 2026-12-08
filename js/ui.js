@@ -902,6 +902,18 @@
 		startPredict();
 		if (A.has()) { alt1.events = alt1.events || {}; alt1.events.alt1pressed = alt1.events.alt1pressed || []; alt1.events.alt1pressed.push(onAlt1); }
 		setInterval(() => { if (tab === "play") { const ul = document.querySelector("ul.status"); if (ul) { ul.replaceChildren(...statusItems().map(([ok, text]) => h("li", { class: ok ? "ok" : "no" }, text))); } } }, 1000);
+		// 0.4.5: bare '-' inside Glacies toggles Follow on the matching '-' combo (Felca Magic Tumeken 1-min vs Ranged Dark Bow) — read & draw only.
+		window.addEventListener("keydown", (e) => {
+			if (e.key !== "-" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) { return; }
+			const tg = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : "";
+			if (tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT") { return; }
+			const isMagic = predictor.style === "magic" || /felca/i.test(st.profileName(st.profileId) || "");
+			const target = isMagic ? "Sample - Magic: Felca Tumeken 1-min (-)" : "Sample - Ranged: dark bow opener";
+			if (!st.data.combos[target]) { return; }
+			e.preventDefault();
+			if (brain.following && brain.combo && brain.combo.set === target) { stop(); }
+			else { playSet = target; playPart = 0; follow(); }
+		});
 		window.addEventListener("beforeunload", () => { try { P.clear(); } catch (e) { /* closing */ } });
 	}
 	CR.ui = { alt1pressed: onAlt1, render, follow, stop, report, state: { ed, bw }, setTab: (t) => { tab = t; render(); }, pick: (name, part) => { playSet = name; playPart = part | 0; } };

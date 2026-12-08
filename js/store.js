@@ -58,7 +58,10 @@
 				magic2: L.magic2 !== false, keyIncite: typeof L.keyIncite === "string" ? L.keyIncite.slice(0, 16) : LOOK.keyIncite, keyExsang: typeof L.keyExsang === "string" ? L.keyExsang.slice(0, 16) : LOOK.keyExsang };
 		}
 		f.active = isObj(d.active) && typeof d.active.set === "string" && f.combos[d.active.set] ? { set: d.active.set, part: Math.max(0, d.active.part | 0) } : null;
-		f.samples = d.samples ? 1 : 0;
+		// 0.4.5: the samples marker is a version (samples.js loads new samples once when it is below CR.loadSamples' level), so keep the
+		// number; squashing it to 0/1 made 0.4.5's "2" read back as 1, and a deleted sample came back on every start
+		const sm = Number(d.samples);
+		f.samples = Number.isFinite(sm) && sm >= 0 ? Math.min(99, Math.floor(sm)) : (d.samples ? 1 : 0);
 		return f;
 	}
 

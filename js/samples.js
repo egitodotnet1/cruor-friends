@@ -33,18 +33,18 @@ CR.SAMPLES = [
 		text: "Lengs > basics x8 > Vulnerability bomb > Meteor Strike > Adaptive Strike > basics x4 > Berserk > Greater Barge > Overpower > Greater Flurry > Leng special > Rend > Overpower > Varanus special (necklace) > Assault > Chaos Roar > EZK > EZK special > Hurricane > Lengs > Overpower",
 	},
 	{
-		name: "Sample - Magic: core",
-		how: "Combat Recorder way",
-		note: "Abilities only: no special gear.",
-		note_pt: "Só habilidades: nenhum equipamento especial.",
-		text: "gsunshine -> gconc -> dbreath -> gchain -> omnipower -> gconc -> wildmagic -> gsonic -> gconc -> asphyx -> combust -> gconc",
+		name: "Sample - Magic: Felca Tumeken 1-min (-)",
+		how: "plain names",
+		note: "Matches CRUOR bare '-' on the 'felca' profile: Tumeken's Resplendence, FSoA spec, Runic Charge, and worn Legatus EoF.",
+		note_pt: "Igual ao '-' do CRUOR no perfil 'felca': Tumeken's Resplendence, especial do FSoA, Runic Charge e Legatus EoF.",
+		text: "Greater Sunshine > Runic Charge > Greater Sonic Wave > Greater Concentrated Blast > Dragon Breath > Tsunami > FSoA special > Asphyxiate > Wild Magic > Greater Concentrated Blast > Omnipower > Wild Magic > Legatus EoF > Greater Concentrated Blast > Dragon Breath > Wild Magic > Greater Concentrated Blast > Asphyxiate > Runic Charge > Greater Concentrated Blast > Wild Magic > Combust > Greater Concentrated Blast > Wild Magic > Dragon Breath > Greater Concentrated Blast > Greater Sonic Wave > Wild Magic > Asphyxiate > Greater Concentrated Blast > Combust > Dragon Breath",
 	},
 ];
 // Put the samples in once (a player who deleted them does not get them back on the next start). "Bring the samples back" (force) adds
 // only the ones that are missing: a sample the player edited is theirs and is never overwritten.
 CR.loadSamples = function (force) {
 	const st = CR.store;
-	if (st.data.samples && !force) { return 0; }
+	if ((Number(st.data.samples) || 0) >= 2 && !force) { return 0; }
 	let n = 0;
 	for (const s of CR.SAMPLES) {
 		(s.words || []).forEach((w) => { st.data.words[CR.norm(w)] = "note"; });
@@ -58,7 +58,7 @@ CR.loadSamples = function (force) {
 			n++;
 		}
 	}
-	st.data.samples = 1;
+	st.data.samples = 2;
 	st.save();
 	return n;
 };
