@@ -61,15 +61,142 @@
 	}
 
 	const store = (CR.store = { data: fresh(), ok: true });
+
+	// ---- accounts (0.3.7, his "dont delete xuxa's configs btw as i intend to use predict on both accounts") ---------------------------
+	// Every Cruor copy of one address shares this page's storage, whichever game window it reads, and Alt1 never says which account plays.
+	// So the player picks "who plays here": a named profile. What belongs to an account lives under its profile: the marked bars, the
+	// names Cruor learned by picture, where its game window was. Rotations, words, the look and the language stay shared.
+	//   cruor.friends.profiles      { v: 1, list: [{ id, name }], last }            the profiles, and the last one picked (a fresh open's default)
+	//   cruor.friends.p.<id>        { bars: [...] }                                 its marked bars
+	//   cruor.friends.auto.<id>     the learned names, per bar and style            (ui.js)
+	//   cruor.friends.client.<id>   its game window's place and size                (ui.js)
+	//   sessionStorage cruor.friends.profile   the pick of THIS window (two Alt1 copies on two games can hold different picks)
+	// Nothing deletes another profile's data. The keys of before 0.3.7 (v1's bars, cruor.friends.auto, cruor.friends.client) are never
+	// changed or removed: they are read once into profiles, after a full copy is written to cruor.friends.backup.<version>.<date>.
+	const PKEY = "cruor.friends.profiles";
+	const ls = () => window.localStorage;
+	const ss = () => { try { return window.sessionStorage; } catch (e) { return null; } };
+	const readJSON = (k) => { try { const r = ls().getItem(k); return r ? JSON.parse(r) : null; } catch (e) { return null; } };
+	const writeJSON = (k, v) => { try { ls().setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+	store.profiles = { v: 1, list: [], last: null };
+	store.profileId = null;
+	const cleanBars = (bars) => sane({ v: 1, combos: {}, bars }).bars;
+	store.profileKey = (what, id) => `cruor.friends.${what}.${id || store.profileId}`;
+	store.profileName = (id) => { const p = store.profiles.list.find((x) => x.id === (id || store.profileId)); return p ? p.name : ""; };
+	function newId() { let k = store.profiles.list.length + 1; while (store.profiles.list.some((p) => p.id === "p" + k)) { k++; } return "p" + k; }
+	// the old keys -> profiles, once. Pure on its inputs so the tests can run it on a copy of real storage.
+	//   raw = { v1, auto, client } (the strings as stored, or null); returns { profiles, keys: { key: value } , backup: { key, value } }
+	store.migrate = function (raw, version, date) {
+		const out = { profiles: { v: 1, list: [{ id: "p1", name: "Account 1" }], last: "p1" }, keys: {}, backup: null };
+		const any = raw.v1 || raw.auto || raw.client;
+		if (any) { out.backup = { key: `cruor.friends.backup.${version}.${date}`, value: JSON.stringify({ when: date, version, v1: raw.v1, auto: raw.auto, client: raw.client }) }; }
+		let v1 = null;
+		try { v1 = raw.v1 ? JSON.parse(raw.v1) : null; } catch (e) { v1 = null; }
+		out.keys["cruor.friends.p.p1"] = JSON.stringify({ bars: v1 && Array.isArray(v1.bars) ? v1.bars : [] });
+		if (raw.client) { out.keys["cruor.friends.client.p1"] = raw.client; }
+		let auto = null;
+		try { auto = raw.auto ? JSON.parse(raw.auto) : null; } catch (e) { auto = null; }
+		if (auto && typeof auto === "object") {
+			// what is the first account's, and what looks like another account's: a style's list whose abilities are mostly of ANOTHER
+			// combat style (a ranged bar under "melee"), and the flat entries of before 0.3.4 (one list for every style, the bug that mixed
+			// accounts). Those go to a second profile, "Account 2 (found)", whole, never thrown away.
+			const mine = {}, found = {};
+			let foundAny = false;
+			for (const [bk, m] of Object.entries(auto)) {
+				if (!m || typeof m !== "object") { continue; }
+				for (const [st, cols] of Object.entries(m)) {
+					if (/^\d+$/.test(st)) { found[bk] = found[bk] || {}; found[bk]._flat = found[bk]._flat || {}; found[bk]._flat[st] = cols; foundAny = true; continue; }
+					if (!cols || typeof cols !== "object") { continue; }
+					const n = {};
+					for (const id of Object.values(cols)) { const a = CR.ability && CR.ability(id); if (a && a.style) { n[a.style] = (n[a.style] || 0) + 1; } }
+					const top = Object.keys(n).sort((a, b) => n[b] - n[a])[0];
+					const other = st !== "_" && top && top !== st && ["magic", "ranged", "melee"].includes(top) && n[top] > (n[st] || 0);
+					const into = other ? found : mine;
+					if (other) { foundAny = true; }
+					into[bk] = into[bk] || {};
+					into[bk][st] = cols;
+				}
+			}
+			out.keys["cruor.friends.auto.p1"] = JSON.stringify(mine);
+			if (foundAny) {
+				out.profiles.list.push({ id: "p2", name: "Account 2 (found)" });
+				out.keys["cruor.friends.auto.p2"] = JSON.stringify(found);
+				out.keys["cruor.friends.p.p2"] = JSON.stringify({ bars: [] });
+			}
+		}
+		return out;
+	};
+	function loadProfiles(version) {
+		let p = readJSON(PKEY);
+		if (!p || !Array.isArray(p.list) || !p.list.length) {
+			const raw = {};
+			try { raw.v1 = ls().getItem(KEY); raw.auto = ls().getItem("cruor.friends.auto"); raw.client = ls().getItem("cruor.friends.client"); } catch (e) { /* none */ }
+			const d = new Date(), date = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
+			const m = store.migrate(raw, version, date);
+			if (m.backup) { writeJSON(m.backup.key, JSON.parse(m.backup.value)); }
+			for (const [k, v] of Object.entries(m.keys)) { try { if (ls().getItem(k) == null) { ls().setItem(k, v); } } catch (e) { /* not kept */ } }
+			p = m.profiles;
+			writeJSON(PKEY, p);
+		}
+		p.list = p.list.filter((x) => x && typeof x.id === "string" && typeof x.name === "string");
+		store.profiles = p;
+		const s = ss(), picked = s ? s.getItem("cruor.friends.profile") : null;
+		store.profileId = p.list.some((x) => x.id === picked) ? picked : (p.list.some((x) => x.id === p.last) ? p.last : p.list[0].id);
+		store.profilePicked = !!(picked && p.list.some((x) => x.id === picked));
+	}
+	function loadProfileBars() {
+		const pd = readJSON(store.profileKey("p"));
+		store.data.bars = cleanBars(pd && Array.isArray(pd.bars) ? pd.bars : []);
+	}
+	store.pickProfile = function (id) {
+		if (!store.profiles.list.some((x) => x.id === id)) { return false; }
+		store.profileId = id; store.profilePicked = true;
+		const s = ss(); if (s) { try { s.setItem("cruor.friends.profile", id); } catch (e) { /* this window only */ } }
+		store.profiles.last = id; writeJSON(PKEY, store.profiles);
+		loadProfileBars();
+		return true;
+	};
+	store.addProfile = function (name) {
+		const n = String(name || "").trim().slice(0, 40);
+		if (!n) { return null; }
+		const id = newId();
+		store.profiles.list.push({ id, name: n }); writeJSON(PKEY, store.profiles);
+		writeJSON(store.profileKey("p", id), { bars: [] });
+		return id;
+	};
+	store.renameProfile = function (id, name) {
+		const p = store.profiles.list.find((x) => x.id === id), n = String(name || "").trim().slice(0, 40);
+		if (!p || !n) { return false; }
+		p.name = n; writeJSON(PKEY, store.profiles); return true;
+	};
+	// a whole profile, only on its own explicit confirm in the menu; never the last one; never automatic. Its keys are removed.
+	store.deleteProfile = function (id) {
+		if (store.profiles.list.length < 2 || !store.profiles.list.some((x) => x.id === id)) { return false; }
+		store.profiles.list = store.profiles.list.filter((x) => x.id !== id);
+		for (const w of ["p", "auto", "client"]) { try { ls().removeItem(store.profileKey(w, id)); } catch (e) { /* gone */ } }
+		if (store.profiles.last === id) { store.profiles.last = store.profiles.list[0].id; }
+		writeJSON(PKEY, store.profiles);
+		if (store.profileId === id) { store.pickProfile(store.profiles.list[0].id); }
+		return true;
+	};
+
 	store.load = function () {
 		let d = null;
 		try { const raw = window.localStorage.getItem(KEY); d = raw ? JSON.parse(raw) : null; store.ok = true; } catch (e) { store.ok = false; d = null; }
 		store.data = sane(d);
+		// the shared document keeps the bars it held before 0.3.7 exactly as they were (never rewritten); the bars in use are the profile's
+		store.legacyBars = d && Array.isArray(d.bars) ? d.bars : [];
+		loadProfiles(CR.VERSION || "0.3.7");
+		loadProfileBars();
 		CR.rebuildLookup();
 		return store.data;
 	};
 	store.save = function () {
-		try { window.localStorage.setItem(KEY, JSON.stringify(store.data)); store.ok = true; } catch (e) { store.ok = false; }
+		try {
+			window.localStorage.setItem(KEY, JSON.stringify(Object.assign({}, store.data, { bars: store.legacyBars || [] })));
+			window.localStorage.setItem(store.profileKey("p"), JSON.stringify({ bars: store.data.bars }));
+			store.ok = true;
+		} catch (e) { store.ok = false; }
 		return store.ok;
 	};
 	store.reset = function () { store.data = fresh(); store.save(); CR.rebuildLookup(); };

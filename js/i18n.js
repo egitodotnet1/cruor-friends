@@ -3,7 +3,7 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.3.5";
+	CR.VERSION = "0.3.7";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",
@@ -23,8 +23,12 @@
 		"Could not copy inside Alt1: use Save as a file.": "Não deu para copiar dentro do Alt1: use Salvar como arquivo.", "Save as a file": "Salvar como arquivo",
 		"Saved to your Downloads folder (or Alt1 asks where).": "Salvo na pasta Downloads (ou o Alt1 pergunta onde).", "the report and the predict log as a text file": "o relatório e o registro da previsão num arquivo de texto",
 		"Another game window? Open Cruor from the Alt1 toolbar of the game you play.": "Outra janela do jogo? Abra o Cruor pela barra do Alt1 do jogo que você joga.",
+		"Sure?": "Certeza?", "Yes": "Sim", "No": "Não",
 		"Forget the names Cruor learned": "Esquecer os nomes que o Cruor aprendeu", "Learned names forgotten: Cruor reads your bars again by picture.": "Nomes esquecidos: o Cruor lê suas barras de novo pela imagem.",
-		"the abilities Cruor read on your bars by itself, for every bar and style": "as habilidades que o Cruor leu sozinho nas suas barras, em todas as barras e estilos",
+		"the abilities Cruor read on your bars by itself, for this account only": "as habilidades que o Cruor leu sozinho nas suas barras, só desta conta",
+		"Who plays here?": "Quem joga aqui?", "Rename": "Renomear", "give this account the name typed in the box": "dar a esta conta o nome digitado na caixa",
+		"an account name, e.g. the character's name": "um nome de conta, ex. o nome do personagem", "a new account with its own bars and learned names": "uma conta nova com suas próprias barras e nomes aprendidos",
+		"Delete {0} and its bars?": "Apagar {0} e as barras dela?", "Delete account": "Apagar conta", "Is this {0}?": "Esta é {0}?", "switch": "trocar",
 		"Play": "Jogar", "Rotations": "Rotações", "My bars": "Minhas barras", "Look": "Visual", "Help": "Ajuda",
 		"All": "Todas", "Magic": "Magia", "Ranged": "Distância", "Melee": "Corpo a corpo", "Other": "Outras", "Mine": "Minhas",
 		"standing by": "aguardando", "open this page inside Alt1": "abra esta página dentro do Alt1", "mark your action bar (My bars)": "marque sua barra de ação (Minhas barras)",

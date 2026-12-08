@@ -30,12 +30,12 @@
 	// ---- following ----------------------------------------------------------------------------------------------------------------------
 	const reader = new CR.Reader();
 	// predict mode (0.2.0): with no rotation followed, the same looks feed CR.Predictor (gold = best next ability, purple = the other choice)
-	const predictor = new CR.Predictor({ lang: () => lang(), onDecision: (rec) => logDecision(rec), onFile: (bi, c, style, id) => fileSlot(bi, c, style, id) });
+	const predictor = new CR.Predictor({ lang: () => lang(), onDecision: (rec) => logDecision(rec), onFile: (bi, c, style, id, clear) => fileSlot(bi, c, style, id, clear) });
 	const adren = new CR.Adren();                                // 0.2.1: the adrenaline bar, found near the marked bars
 	const life = new CR.Life();                                  // 0.3.0: the life bar (the blue rings), found the same way
 	const buffs = CR.Buffs ? new CR.Buffs() : null;             // 0.3.1: the buff bar (Balance by Force, Death's Swiftness), once a second
 	const stacks = CR.Stacks ? new CR.Stacks() : null;          // 0.3.4: Glacial Embrace stacks, inside the buff bar buffs.js found
-	let spellToast = null, watchKey = "";
+	let spellToast = null, watchKey = "", namedSeen = -1, namedDrawn = -1e9, forgetAsk = false, deleteAsk = false, newProfile = "";
 	let adrT = -1e9, adrV = null, lifeV = null;
 	let predictBars = "";
 	// 0.3.0: the action bar as the screen shows it. hud = what hud.js found; liveBars = the bars predict reads when the marked ones do not
@@ -50,7 +50,8 @@
 		return b.slots.map((_x, c) => { const r = CR.slotRect(b, c); return CR.icons.matchSlot(px, r[0], r[1], r[2]).id; });
 	}
 	// = CRUOR's auto slot map: what the icon reader settled per slot, kept in this app's own storage (the marked bars are never changed)
-	const AUTO_KEY = "cruor.friends.auto";
+	// 0.3.7: one map per account profile (store.js "accounts"): cruor.friends.auto.<profile>
+	const autoKey = () => st.profileKey("auto");
 	const barKey = (b) => `${Math.round(b.x)},${Math.round(b.y)},${b.size}`;
 	// 0.3.5 (the GR replay: the found bar sat 1 px lower than on the day its names were stored, and they were lost): a stored bar within
 	// 3 px and of the same icon size is the same bar
@@ -60,19 +61,20 @@
 		for (const k of Object.keys(a)) { const [x, y, sz] = k.split(",").map(Number); if (sz === b.size && Math.abs(x - b.x) <= 3 && Math.abs(y - b.y) <= 3) { return k; } }
 		return exact;
 	}
-	function autoMap() { try { const a = JSON.parse(localStorage.getItem(AUTO_KEY) || "{}"); return a && typeof a === "object" && !Array.isArray(a) ? a : {}; } catch (e) { return {}; } }
+	function autoMap() { try { const a = JSON.parse(localStorage.getItem(autoKey()) || "{}"); return a && typeof a === "object" && !Array.isArray(a) ? a : {}; } catch (e) { return {}; } }
 	// 0.3.4 (SONET's live run: a weapon-linked bar flipped and the slots of the old preset came back): kept per bar AND per combat style,
 	// as CRUOR's own auto map keeps a map per style. a[bar][style][col] = id
-	function fileSlot(bi, c, style, id) {
+	function fileSlot(bi, c, style, id, clear) {
 		const b = barsNow()[bi];
 		if (!b) { return; }
 		const a = autoMap(), k = nearKey(a, b), st = style || "_";
 		a[k] = a[k] && typeof a[k] === "object" ? a[k] : {};
 		a[k][st] = a[k][st] && typeof a[k][st] === "object" ? a[k][st] : {};
+		if (clear) { if (a[k][st][c] == null) { return; } delete a[k][st][c]; try { localStorage.setItem(autoKey(), JSON.stringify(a)); } catch (e) { /* not kept */ } return; }
 		if (a[k][st][c] === id) { return; }                               // 0.3.5: nothing new, nothing written (SONET saw idle writes)
 		for (const col of Object.keys(a[k][st])) { if (a[k][st][col] === id) { delete a[k][st][col]; } }
 		a[k][st][c] = id;
-		try { localStorage.setItem(AUTO_KEY, JSON.stringify(a)); } catch (e) { /* storage full: kept for this session only */ }
+		try { localStorage.setItem(autoKey(), JSON.stringify(a)); } catch (e) { /* storage full: kept for this session only */ }
 	}
 	// what the icon reader settled on these bars, per style: { barIndex: { style: [ids by col] } } for the predictor
 	function autoFor(bars) {
@@ -140,7 +142,7 @@
 			const pb = slot && !brain.following ? predictor.slots.find((x) => x.bar === slot.bar && x.col === slot.col) : null;
 			predictor.onIdent(ts, pb ? pb.ab : ab, !!slot);                    // predict: what sits on that slot now (the bar may have flipped)
 		};
-		CR.debug = { reader, brain, predictor, life, adren, hud: () => ({ hud, liveBars, hudMsg }), decisions };                        // for the Help tab's report (and for tests)
+		CR.debug = { reader, brain, predictor, life, adren, hud: () => ({ hud, liveBars, hudMsg }), decisions, profiles: { fileSlot, autoMap, switchProfile } };                        // for the Help tab's report (and for tests)
 	}
 	function loop() {
 		loopT = null;
@@ -181,6 +183,9 @@
 		if (wk !== watchKey && wf.length === reader.slots.length) { watchKey = wk; reader.setWatch(wf); }
 		const ad = adrV == null ? T("adrenaline not found") : (adrV > 100 ? T("adrenaline 100+%") : T("adrenaline {0}%", Math.round(adrV)));
 		healthLine(now);
+		// 0.3.6: the Play tab's checks ("Not on your bars", slots not known) follow the names predict learns, at most once a second
+		const nn = predictor.slots.filter((x) => x.ab).length;
+		if (nn !== namedSeen && tab === "play" && now - namedDrawn >= 1) { namedSeen = nn; namedDrawn = now; render(); }
 		// a spell swap the bar has no slot for: the toast says which spell, once each time it changes
 		const note = s && s.spellNote ? s.spellNote : null;
 		if (note !== spellToast) { spellToast = note; if (note) { P.toast(note === "incite_fear" ? T("Spell: Incite Fear") : T("Spell: Exsanguinate"), true); } }
@@ -196,24 +201,49 @@
 		healthT = now;
 		const named = predictor.slots.filter((x) => x.ab).length, src = predictor.adrSrc || "zero";
 		const a = adrV != null ? T("adren: {0}% ok", Math.round(Math.min(100, adrV))) : (src === "kept" ? T("adren: not found (last value kept)") : T("adren: not found (counted as 0 %)"));
-		const other = otherClient();
-		el.innerHTML = (other ? `<span class="bad">${T("Another game window? Open Cruor from the Alt1 toolbar of the game you play.")}</span> · ` : "")
-			+ `<span class="${adrV != null ? "" : "bad"}">${a}</span> · ${T("bar: {0} of {1} slots named", named, predictor.slots.length)}`;
+		const disagree = now - predictor.wrongWindowAt < 30, other = otherClient() || disagree;
+		const guess = disagree ? otherProfileGuess() : null;
+		el.replaceChildren();
+		if (guess) {
+			el.append(h("span", { class: "bad" }, T("Is this {0}?", st.profileName(guess)) + " "), h("button", { class: "mini", onclick: () => switchProfile(guess) }, T("switch")), " · ");
+		} else if (other) { el.append(h("span", { class: "bad" }, T("Another game window? Open Cruor from the Alt1 toolbar of the game you play.")), " · "); }
+		el.append(h("span", { class: adrV != null ? "" : "bad" }, a), " · " + T("bar: {0} of {1} slots named", named, predictor.slots.length));
 	}
 	// 0.3.5 (SONET's live run: the alt1://openapp link attached Cruor to the OTHER account's game, with no word said): where the game window
 	// was when the bars were marked; a game window now somewhere else, or of another size, gets a plain warning in the health line.
 	// (Alt1 tells an app the window's place and size, not which account plays in it.)
-	const CLIENT_KEY = "cruor.friends.client";
+	const clientKey = () => st.profileKey("client");                   // 0.3.7: per account profile
 	function rememberClient() {
 		if (!A.linked()) { return; }
-		try { localStorage.setItem(CLIENT_KEY, JSON.stringify({ x: alt1.rsX | 0, y: alt1.rsY | 0, w: alt1.rsWidth | 0, h: alt1.rsHeight | 0 })); } catch (e) { /* not kept */ }
+		try { localStorage.setItem(clientKey(), JSON.stringify({ x: alt1.rsX | 0, y: alt1.rsY | 0, w: alt1.rsWidth | 0, h: alt1.rsHeight | 0 })); } catch (e) { /* not kept */ }
 	}
 	function otherClient() {
 		if (!A.linked()) { return false; }
 		let c = null;
-		try { c = JSON.parse(localStorage.getItem(CLIENT_KEY) || "null"); } catch (e) { c = null; }
+		try { c = JSON.parse(localStorage.getItem(clientKey()) || "null"); } catch (e) { c = null; }
 		if (!c || typeof c.x !== "number") { return false; }
 		return Math.abs((alt1.rsX | 0) - c.x) > 30 || Math.abs((alt1.rsY | 0) - c.y) > 30 || Math.abs((alt1.rsWidth | 0) - c.w) > 30 || Math.abs((alt1.rsHeight | 0) - c.h) > 30;
+	}
+	// the other profile whose learned names agree best with what the last round read (the reads that disagreed with this profile)
+	function otherProfileGuess() {
+		const reads = predictor.lastReads || [];
+		if (!reads.length) { return null; }
+		let best = null, bestN = 0;
+		for (const p of st.profiles.list) {
+			if (p.id === st.profileId) { continue; }
+			let a = null;
+			try { a = JSON.parse(localStorage.getItem(st.profileKey("auto", p.id)) || "null"); } catch (e) { a = null; }
+			if (!a) { continue; }
+			let n = 0;
+			for (const r of reads) {
+				const b = barsNow()[r.bar];
+				if (!b) { continue; }
+				const m = a[nearKey(a, b)];
+				if (m && Object.values(m).some((cols) => cols && typeof cols === "object" && cols[r.col] && CR.family(cols[r.col]) === CR.family(r.id))) { n++; }
+			}
+			if (n > bestN) { bestN = n; best = p.id; }
+		}
+		return bestN >= 3 ? best : null;
 	}
 	function clearHealth() { const el = $("health"); if (el) { el.textContent = ""; } }
 	// start looking for predict when nothing else runs (it stops by itself when switched off or when a rotation is followed)
@@ -247,6 +277,14 @@
 	}
 	function stop() { brain.stop(); P.setState(null); P.clear(); render(); startPredict(); }
 	// the stored data was replaced as a whole (a backup restored): nothing on screen may keep pointing at the old data
+	// 0.3.7: another account picked for this window: its bars, its learned names; the predictor and the bar finder start over
+	function switchProfile(id) {
+		if (!st.pickProfile(id)) { return; }
+		brain.stop(); P.setState(null); P.clear();
+		liveBars = null; hud = null; hudT = -1e9; predictBars = ""; watchKey = ""; forgetAsk = false; deleteAsk = false;
+		reader.setBars(st.readerBars());
+		render(); startPredict();
+	}
 	function afterRestore() {
 		brain.stop(); P.setState(null); P.clear();
 		reader.setBars(st.readerBars());
@@ -316,7 +354,13 @@
 		const combo = playSet ? st.data.combos[playSet] : null;
 		if (combo && playPart >= combo.parts.length) { playPart = 0; }
 		const on = brain.following;
-		const out = [h("h3", {}, T("Follow a rotation"))];
+		const out = [];
+		// two or more accounts and this window has not said which plays here yet: ask once (the last one picked is used meanwhile)
+		if (st.profiles.list.length > 1 && !st.profilePicked) {
+			out.push(h("div", { class: "barcard" }, h("div", { class: "row" }, h("b", {}, T("Who plays here?")),
+				...st.profiles.list.map((p) => btn(p.name, () => switchProfile(p.id), p.id === st.profileId ? "go" : "mini")))));
+		}
+		out.push(h("h3", {}, T("Follow a rotation")));
 		if (!combo) { out.push(h("p", { class: "dim" }, T("No rotation yet. Make one in the Rotations tab."))); }
 		else {
 			out.push(h("div", { class: "row" },
@@ -665,8 +709,21 @@
 		bw.msg = st.ok ? T("Saved. Add another bar the same way if your abilities sit on more than one.") : T("Your changes could not be saved (Alt1's storage is full or switched off).");
 		render();
 	}
+	// 0.3.7: who plays here (an account profile): pick, add, rename; delete only on its own confirm, never the last one
+	function profileRow() {
+		const list = st.profiles.list, out = [];
+		out.push(h("div", { class: "row" }, h("span", {}, T("Who plays here?")),
+			h("select", { class: "grow", onchange: (e) => switchProfile(e.target.value) }, list.map((p) => h("option", { value: p.id, selected: p.id === st.profileId }, p.name))),
+			btn(T("Rename"), () => { const n = (newProfile || "").trim(); if (n && st.renameProfile(st.profileId, n)) { newProfile = ""; render(); } }, "mini", T("give this account the name typed in the box"))));
+		out.push(h("div", { class: "row" }, h("input", { class: "grow", placeholder: T("an account name, e.g. the character's name"), value: newProfile, oninput: (e) => { newProfile = e.target.value; } }),
+			btn(T("Add"), () => { const id = st.addProfile(newProfile); if (id) { newProfile = ""; switchProfile(id); } }, "mini", T("a new account with its own bars and learned names")),
+			list.length > 1 ? (deleteAsk ? [h("span", {}, T("Delete {0} and its bars?", st.profileName())), btn(T("Yes"), () => { deleteAsk = false; const id = st.profileId; if (st.deleteProfile(id)) { switchProfile(st.profileId); } }, "mini"),
+				btn(T("No"), () => { deleteAsk = false; render(); }, "mini")] : btn(T("Delete account"), () => { deleteAsk = true; render(); }, "mini")) : null));
+		return out;
+	}
 	function viewBars() {
 		const out = [h("h3", {}, T("Your action bars"))];
+		out.push(...profileRow());
 		st.data.bars.forEach((b, i) => {
 			const n = b.slots.filter((s) => s.ab).length;
 			if (bw.draft) {
@@ -680,13 +737,14 @@
 			h("div", { class: "strip" }, b.slots.map((s) => (s.ab && CR.ability(s.ab) ? tileFor({ kind: "ab", ab: s.ab }, false, null) : h("span", { class: "tile endcap" }, "·"))))));
 		});
 		if (!st.data.bars.length) { out.push(h("p", { class: "dim" }, T("None yet. Cruor needs to know where your action bar is and what is on it. It takes four clicks."))); }
-		// 0.3.5: the names Cruor learned by picture are kept in this app's storage, which every game window's Cruor shares: a copy opened on
-		// another account's game can leave that account's names here. This clears them; they are learned again in a fight.
+		// the names Cruor learned by picture for the account picked here (0.3.7: only this profile's; other accounts keep theirs)
 		if (st.data.bars.length && !bw.draft) {
-			out.push(h("div", { class: "row" }, btn(T("Forget the names Cruor learned"), () => {
-				try { localStorage.removeItem(AUTO_KEY); } catch (e) { /* nothing kept */ }
-				predictBars = ""; bw.msg = T("Learned names forgotten: Cruor reads your bars again by picture."); render();
-			}, "mini", T("the abilities Cruor read on your bars by itself, for every bar and style"))));
+			out.push(h("div", { class: "row" }, forgetAsk
+				? [h("span", {}, T("Sure?")), btn(T("Yes"), () => {
+					try { localStorage.removeItem(autoKey()); } catch (e) { /* nothing kept */ }
+					forgetAsk = false; predictBars = ""; bw.msg = T("Learned names forgotten: Cruor reads your bars again by picture."); render();
+				}, "mini"), btn(T("No"), () => { forgetAsk = false; render(); }, "mini")]
+				: btn(T("Forget the names Cruor learned"), () => { forgetAsk = true; render(); }, "mini", T("the abilities Cruor read on your bars by itself, for this account only"))));
 		}
 		if (bw.msg) { out.push(h("p", { class: bw.step === 5 ? "dim" : "good" }, bw.msg)); }
 		if (bw.draft && bw.loose && bw.edit < 0) {

@@ -168,7 +168,7 @@
 	// 0.3.1 (the tester: reading all 28 slots in one look froze the page 256-520 ms, right when the next press was due): the bars are read
 	// by picture a few slots a look, in turn, on clean looks only (CRUOR reads the whole frame every 3 s in its own thread; Alt1's page has
 	// one thread). Each slot is still filed only on two same reads in a row.
-	const READ_EVERY = 3.0, READ_MAX_PER_LOOK = 5, READ_HARD_MS = 60;   // = cruor_icons.PERIOD_S; slots a look at most; a look's hard stop
+	const READ_EVERY = 3.0, READ_MAX_PER_LOOK = 5, READ_STOP_MS = 35, READ_STEP = 6, WRONG_WINDOW_MIN = 4;   // = cruor_icons.PERIOD_S; slots a look at most; a look's hard stop
 	const GUESS_SCORE = 0.65, GUESS_LEAD = 0.05, GUESS_ROUNDS = 3;   // the weaker read for slots with no name yet (see observeSlot)
 	// 0.3.5, his ruling "the cycling is too fast now, it should wait 0.1ms longer before going to other skill": the gold moves to another
 	// ability only after that ability has been the pick for GOLD_HOLD_S in a row, unless the gold itself was seen pressed (its number)
@@ -242,8 +242,8 @@
 			if (CR.icons && CR.icons.has()) { for (const S of new Set(this.bars.map((b) => b.size))) { CR.icons.warm(S); } }
 			this.pressed = {}; this.sticky = null; this.last = null; this.lastOk = -1e9; this.adrHist = []; this.chan = null; this.decKey = null;
 			this.act = { adr: -1e9, life: -1e9, digits: -1e9 }; this.prevAdr = null; this.prevLife = null;
-			this.standin = {}; this.seen = {}; this.lastNoNumber = -1e9; this.cand = null;
-			this.pend = new Map(); this.guess = new Map(); this.snap = null; this.snapT = -1e9; this.matchMs = 0; this.slotCost = []; this.adrGood = null; this.lh = [];
+			this.standin = {}; this.seen = {}; this.lastNoNumber = -1e9; this.cand = null; this.disagree = 0; this.roundReads = []; this.lastReads = []; this.wrongWindowAt = -1e9; this.firstLook = null; this.seenFor = 0;
+			this.pend = new Map(); this.guess = new Map(); this.snap = null; this.snapT = -1e9; this.matchMs = 0; this.job = null; this.adrGood = null; this.lh = [];
 			// the style bar = the marked bar with the most combat abilities (CRUOR's row 2, weapon-linked on his PC); its contents per style
 			let best = this.bars.length ? 0 : -1, bestN = 0;              // none set (bars found on screen, not recognised yet): the first
 			this.bars.forEach((b, bi) => { const n = b.slots.filter((s) => { const a = s.ab && CR.ability(s.ab); return a && PRIORITY[a.style]; }).length; if (n > bestN) { bestN = n; best = bi; } });
@@ -374,7 +374,7 @@
 				this.slots[i].ab = m ? m.abs[this.slots[i].col] || null : null;    // no map for this style: nothing of the old style stays
 				this.peak[i] = s.lum[i]; this.wpk[i] = s.white[i];                  // = CRUOR's tick clock: a style flip resets each slot's brightest
 			}
-			this.style = style; this.sig = sig; this.sticky = null; this.last = null; this.flips++; this.flipT = now; this.pend.clear(); this.guess.clear(); this.snap = null;
+			this.style = style; this.sig = sig; this.sticky = null; this.last = null; this.flips++; this.flipT = now; this.pend.clear(); this.guess.clear(); this.snap = null; this.job = null;
 		}
 		// cruor_icons.Matcher.read_row: what each slot of one bar shows, by picture (null = not sure)
 		readBar(bi, reader) {
@@ -404,39 +404,49 @@
 				const order = this.slots.map((_sl, i) => i).sort((i, j) => this.rank(i) - this.rank(j) || i - j);
 				this.snap = { px: (x, y) => { for (const q of pix) { const X = x - q.x, Y = y - q.y; if (X >= 0 && Y >= 0 && X < q.w && Y < q.h) { const i = (Y * q.w + X) * 4; return [q.bin.charCodeAt(i + 2), q.bin.charCodeAt(i + 1), q.bin.charCodeAt(i)]; } } return null; },
 					order, next: 0, style: this.style };
+				this.job = null;
 				this.snapT += READ_EVERY;
 			}
 			const sn = this.snap;
 			if (!sn) { return; }
-			if (sn.style !== this.style) { this.snap = null; return; }               // the bar flipped meanwhile: that picture is another bar's
+			if (sn.style !== this.style) { this.snap = null; return; }
+			if (this.firstLook == null) { this.firstLook = now; }
+			this.seenFor = now - this.firstLook;               // the bar flipped meanwhile: that picture is another bar's
 			// 0.3.5 (SONET: on a busy PC the time cap read fewer slots and Greater Barge was named 21 s late): how many slots this look reads
 			// depends only on the looks left before the next beat, never on the clock's milliseconds: the round ends before the beat on any
-			// PC. READ_HARD_MS only stops a look that has gone badly over (a PC far slower than any measured)
+			// PC. READ_STOP_MS (below) stops a look's picture reading between steps of a few pictures, on any PC
 			if (this.lastLook != null && now > this.lastLook) { this.lookDt = this.lookDt ? 0.8 * this.lookDt + 0.2 * (now - this.lastLook) : now - this.lastLook; }
 			this.lastLook = now;
 			const looksLeft = Math.max(1, Math.floor((this.snapT - now) / Math.max(0.05, this.lookDt || 0.5) + 0.5));
 			const perLook = Math.min(READ_MAX_PER_LOOK, Math.max(1, Math.ceil((sn.order.length - sn.next) / looksLeft)));
 			const t0 = msNow();
-			for (let k = 0; k < perLook && sn.next < sn.order.length; k++) {
-				if (k && msNow() - t0 > READ_HARD_MS) { break; }
-				const i = sn.order[sn.next], sl = this.slots[i], t1 = msNow();
-				const r = CR.icons.matchSlot(sn.px, sl.rect[0], sl.rect[1], sl.rect[2]);
-				this.slotCost.push(msNow() - t1);
-				if (this.slotCost.length > 8) { this.slotCost.shift(); }
-				sn.next++;
+			// 0.3.6 (SONET: 95-110 ms in one look with every core busy, because a slot, once started, had to finish): a slot is read in steps
+			// of READ_STEP pictures (icons.js matchStart / matchStep / matchResult, the same answers as matchSlot), and a look stops between
+			// steps once it has spent READ_STOP_MS; an unfinished slot carries on at the next look. The count above still sets how many
+			// slots a look finishes normally.
+			let done = 0;
+			while (sn.next < sn.order.length && done < perLook) {
+				const i = sn.order[sn.next], sl = this.slots[i];
+				if (!this.job || this.job.slot !== i) { this.job = { slot: i, j: CR.icons.matchStart(sn.px, sl.rect[0], sl.rect[1], sl.rect[2], true) }; }
+				let finished = false;
+				while (!finished && msNow() - t0 < READ_STOP_MS) { finished = CR.icons.matchStep(this.job.j, READ_STEP); }
+				if (!finished) { break; }
+				const r = CR.icons.matchResult(this.job.j);
+				this.job = null; sn.next++; done++;
 				this.observeSlot(i, r.id, r);
 			}
 			this.matchMs = msNow() - t0;
-			if (sn.next >= sn.order.length) { this.snap = null; }
+			if (sn.next >= sn.order.length) {
+				this.snap = null;
+				if (this.disagree >= WRONG_WINDOW_MIN) { this.wrongWindowAt = now; this.lastReads = this.roundReads.slice(); }   // 0.3.7: ui asks "is this <other account>?"
+				this.disagree = 0; this.roundReads = [];
+			}
 		}
 		rank(i) { return this.pend.has(i) ? 0 : (this.slots[i].ab ? 2 : 1); }
 		// = Recognizer.observe's per-slot rule (cruor_icons.py:337-365) on one slot's read (id = the name read, or null), applied as soon
 		// as that slot of the round is read
 		observeSlot(i, id, r) {
 			const sl = this.slots[i];
-			// 0.3.5 (SONET: the weak read filed Chaos Roar on an EMPTY slot): a slot that has never been brighter than the empty slot's dark
-			// grey never takes a name
-			if (id && !sl.ab && this.maxLum && this.maxLum[i] < 2 * FLOOR) { return; }   // never brighter than the empty grey: empty
 			// 0.3.4 (SONET's live run: Tsunami 0.68-0.82, Omnipower 0.71, Wild Magic 0.71-0.73, Sunshine leading by 0.03-0.13 mid-fight: CRUOR's
 			// rule left them unnamed, so predict saw only the basics). BEYOND CRUOR: a slot with NO name yet takes a weaker read when the same
 			// ability is the best guess on GUESS_ROUNDS rounds in a row with score >= GUESS_SCORE and lead >= GUESS_LEAD. A named slot is
@@ -447,6 +457,18 @@
 				this.guess.set(i, { id: r.guess, n: run });
 				if (run >= GUESS_ROUNDS) { this.guess.delete(i); this.pend.set(i, r.guess); id = r.guess; }
 			} else if (!sl.ab) { this.guess.delete(i); }
+			// 0.3.5 / 0.3.6 (SONET: Chaos Roar hopped across EMPTY top-bar slots, a storage write every 3 s): a slot that has never been brighter
+			// than the empty slot's dark grey never takes a name, strong or weak (0.3.5 checked this before the weak read had set the name)
+			const empty = this.maxLum && this.maxLum[i] < 2 * FLOOR;
+			if (empty) {
+				this.pend.delete(i); this.guess.delete(i);
+				// a name kept from an earlier day on a slot that has stayed empty for 20 s is dropped (it hopped there)
+				if (sl.ab && this.seenFor != null && this.seenFor > 20) { sl.ab = null; if (this.onFile) { this.onFile(sl.bar, sl.col, sl.bar === this.main ? this.style : "_", null, true); } }
+				return;
+			}
+			// 0.3.6, the wrong-window hint: a strong read that disagrees with a name already filed (the other account's game shows other
+			// abilities in the same places). Many in one round = "another game window?" in the health line (a warning only)
+			if (id && sl.ab && id !== sl.ab && CR.family(id) !== CR.family(sl.ab)) { this.disagree++; this.roundReads.push({ bar: sl.bar, col: sl.col, id }); }
 			// the "foreign" rule (cruor_icons.py:342-345): an ability of another style's bar only is never filed on the style bar under this
 			// style. STAND-IN: CRUOR builds "another style's bar" from his hand-made maps (_file_maps); here, from the maps learned per style
 			let foreign = false;

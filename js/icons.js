@@ -98,24 +98,31 @@
 		}
 		return true;
 	}
-	// the slot whose icon's top-left corner is (sx, sy), S px: { id, score, margin, shift } (id null when not sure)
-	function matchSlot(px, sx, sy, S) {
-		const { T, m, flat, work } = templates(S), n = T.length, best = work.best.fill(-2), buf = work.buf;
-		const W = S + 2 * SHIFT, win = grab(px, sx - SHIFT, sy - SHIFT, W), L = buf.length;
+	// 0.3.6: the matcher in steps (SONET: with every core busy one look still ran 95-110 ms, because a slot, once started, had to finish).
+	// A job = one slot's shift vectors, then the pictures scored a few at a time, in the same order and with the same sums as one call:
+	// matchSlot(px, ...) = matchStart + matchStep(all) + matchResult, so the answers are identical (G3a).
+	function matchStart(px, sx, sy, S, own) {
+		const t = templates(S), n = t.T.length, L = t.m.ox.length * 3, NS = (2 * SHIFT + 1) * (2 * SHIFT + 1);
+		const w = own ? (t.jobWork = t.jobWork || { bufs: new Float64Array(NS * L), buf: new Float32Array(L), sc: new Float64Array(NS), best: new Float32Array(n) }) : t.work;
+		w.best.fill(-2);
+		const W = S + 2 * SHIFT, win = grab(px, sx - SHIFT, sy - SHIFT, W), sh = [];
 		// every shift's unit vector first, then each picture against several shifts at a time (0.3.2: the same sums in the same order,
 		// the picture's numbers loaded once for several shifts)
-		const bufs = work.bufs, sh = [];
 		for (let dy = -SHIFT; dy <= SHIFT; dy++) {
 			for (let dx = -SHIFT; dx <= SHIFT; dx++) {
-				if (!fill(win, W, dx, dy, m, buf)) { continue; }
-				unit(buf);
-				bufs.set(buf, sh.length * L);
+				if (!fill(win, W, dx, dy, t.m, w.buf)) { continue; }
+				unit(w.buf);
+				w.bufs.set(w.buf, sh.length * L);
 				sh.push([dx, dy]);
 			}
 		}
-		let top = -2, tsh = [0, 0];
-		const ns = sh.length, sc = work.sc;
-		for (let i = 0; i < n; i++) {
+		return { t, w, sh, n, L, i: 0, top: -2, tsh: [0, 0] };
+	}
+	// score the next `count` pictures; true when every picture is done
+	function matchStep(job, count) {
+		const { t, w, sh, n, L } = job, flat = t.flat, bufs = w.bufs, sc = w.sc, best = w.best, ns = sh.length;
+		const end = Math.min(n, job.i + count);
+		for (let i = job.i; i < end; i++) {
 			const o = i * L;
 			let j = 0;
 			for (; j + 6 < ns; j += 7) {                                       // seven shifts at a time (0.3.3: 49 = 7 x 7, ~10 % faster than four)
@@ -130,17 +137,28 @@
 			for (; j < ns; j++) { const bo = j * L; let s0 = 0; for (let k = 0; k < L; k++) { s0 += flat[o + k] * bufs[bo + k]; } sc[j] = s0; }
 			for (j = 0; j < ns; j++) {
 				if (sc[j] > best[i]) { best[i] = sc[j]; }
-				if (sc[j] > top) { top = sc[j]; tsh = sh[j]; }
+				if (sc[j] > job.top) { job.top = sc[j]; job.tsh = sh[j]; }
 			}
 		}
-		if (top < -1) { return { id: null, score: 0, margin: 0, shift: [0, 0] }; }
+		job.i = end;
+		return job.i >= n;
+	}
+	function matchResult(job) {
+		const { n } = job, best = job.w.best;
+		if (job.top < -1) { return { id: null, score: 0, margin: 0, shift: [0, 0] }; }
 		let bi = 0;
 		for (let i = 1; i < n; i++) { if (best[i] > best[bi]) { bi = i; } }
 		let rival = -1;
 		for (let i = 0; i < n; i++) { if (ART.icons[i].canon !== ART.icons[bi].canon && (rival < 0 || best[i] > best[rival])) { rival = i; } }
 		const margin = best[bi] - (rival >= 0 ? best[rival] : 0);
 		const ok = best[bi] >= MIN_SCORE && margin >= MIN_MARGIN;
-		return { id: ok ? ART.icons[bi].id : null, guess: ART.icons[bi].id, score: best[bi], margin, shift: tsh };
+		return { id: ok ? ART.icons[bi].id : null, guess: ART.icons[bi].id, score: best[bi], margin, shift: job.tsh };
+	}
+	// the slot whose icon's top-left corner is (sx, sy), S px: { id, score, margin, shift } (id null when not sure)
+	function matchSlot(px, sx, sy, S) {
+		const job = matchStart(px, sx, sy, S, false);
+		matchStep(job, job.n);
+		return matchResult(job);
 	}
 	// cruor_icons._white / _dilate
 	const whiteAt = (p, lo) => p && Math.min(p[0], p[1], p[2]) >= lo && Math.max(p[0], p[1], p[2]) - Math.min(p[0], p[1], p[2]) <= 45;
@@ -232,5 +250,5 @@
 		if (!patchCache.has(k)) { const a = art(i, S); patchCache.set(k, patchLuma((x, y) => { const p = (y * S + x) * 3; return [a[p], a[p + 1], a[p + 2]]; }, S)); }
 		return patchCache.get(k);
 	}
-	CR.icons = { warm: (S) => { templates(S); }, matchSlot, countdown, artLum, artPatch, patchLuma, iconOf, COUNTDOWN_MIN_PX, has: () => ART.icons.length > 0 };
+	CR.icons = { warm: (S) => { templates(S); }, matchSlot, matchStart, matchStep, matchResult, countdown, artLum, artPatch, patchLuma, iconOf, COUNTDOWN_MIN_PX, has: () => ART.icons.length > 0 };
 })();
