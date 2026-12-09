@@ -18,7 +18,7 @@
 	const CR = (window.CR = window.CR || {});
 	const OFFPLAN_S = 4.0;
 	const BASICS = ["magic_basic", "ranged_basic", "melee_basic"];
-	const STALE_N = 4, LATE_S = 3.0;
+	const STALE_N = 4, LATE_S = 3.0, SPEC_DROP = 20, SPEC_DUP_S = 3.0, SPEC_WAIT_S = 1.2;
 
 	CR.Brain = class {
 		// slotOf(abilityId) -> { rect: [x, y, w, h], key, pic } or null : where that ability is on the player's own bars
@@ -35,7 +35,7 @@
 		clear() {
 			this.i = 0; this.basicsLeft = null; this.offplan = null; this.snap = null; this.assumed = null;
 			this.due = CR.now(); this.lastSweep = 0; this.presses = 0; this.done = false; this.history = [];
-			this.doneSet = new Set(); this.sweepAb = null; this.altAb = null;
+			this.doneSet = new Set(); this.sweepAb = null; this.altAb = null; this.specT = {}; this.lastNamed = null; this.dropAt = null;
 		}
 		// follow a rotation from one of its parts to its end
 		follow(combo, part) {
@@ -86,7 +86,7 @@
 		markCast(name) {
 			for (let j = this.i; j < this.steps.length; j++) {
 				const st = this.steps[j];
-				if (this.isNote(st) || this.doneSet.has(j) || st.kind !== "ab" || !this.matches(st, name)) { continue; }
+				if (this.isNote(st) || this.doneSet.has(j) || st.kind === "basic" || !this.matches(st, name)) { continue; }
 				this.doneSet.add(j);
 				for (let k = this.i; k < j; k++) {                       // a step left behind by STALE_N later casts is dropped
 					if (this.isNote(this.steps[k]) || this.doneSet.has(k)) { continue; }
@@ -131,7 +131,7 @@
 			const h = this.history[this.history.length - 1];
 			if (numbered && abId) {
 				if (this.sweepAb && CR.family(this.sweepAb) === CR.family(abId)) { return; }   // already counted from its countdown
-				this.sweepAb = abId;
+				this.sweepAb = abId; this.lastNamed = { ab: abId, t: this.lastSweep };
 				const took = this.takeAlt(abId);
 				let r = this.markCast(abId);
 				if (took && r === false) { r = true; }                              // the purple stood in for the gold: never off plan
@@ -143,6 +143,8 @@
 			if (numbered || this.sweepAb) { return; }
 			const j = this.targetJ(), st = j >= 0 ? this.steps[j] : null;   // no number: only a step that never shows one may take it
 			if (!st || st.kind === "ab") { return; }
+			if ((st.kind === "wspec" || st.kind === "eof") && Math.abs(this.lastSweep - (this.specT[st.kind] || -1e9)) <= SPEC_DUP_S) { return; }
+			if (st.kind === "wspec" || st.kind === "eof") { this.specT[st.kind] = this.lastSweep; }
 			if (st.kind === "basic") {
 				const left = (j === this.i && this.basicsLeft != null ? this.basicsLeft : st.count || 1) - 1;
 				if (left > 0) { this.basicsLeft = left; if (h) { h.as = "basic"; } return; }
@@ -151,11 +153,55 @@
 			this.doneSet.add(j); this.settle();
 			if (h) { h.as = st.kind; }
 		}
+		// 0.4.13 (his "fails to do eof attack", "doesnt follow the godly dps loop to the end"): a special attack shows NO countdown number
+		// (its slot only goes dark, and the other special darkens with it), and an EoF special may not even darken the bar like a press.
+		// What it always does is spend adrenaline. So: adrenaline falling by SPEC_DROP or more within a second, that no ability named in
+		// the last 1.5 s paid for, is a special. It is the gold's special, else the purple's, else the nearest special step not done yet.
+		costOf(id) {
+			const core = CR.predictCore;
+			if (!core) { return 0; }
+			for (const lst of Object.values(core.PRIORITY)) { const e = lst.find((x) => core.idOf(x[0]) === id || CR.family(core.idOf(x[0])) === CR.family(id)); if (e) { return Number(e[1]) || 0; } }
+			return 0;
+		}
+		// the drop is only noted here; it is judged SPEC_WAIT_S later (a named ability's countdown shows up to ~1 s after its cost was paid)
+		onAdrDrop(ts, drop) {
+			if (!this.following || !this.strict || !(drop >= SPEC_DROP)) { return false; }
+			if (!this.dropAt || drop > this.dropAt.drop) { this.dropAt = { t: this.dropAt ? this.dropAt.t : ts, drop }; }
+			return true;
+		}
+		tickDrop(now) {
+			const d = this.dropAt;
+			if (!d || now - d.t < SPEC_WAIT_S) { return null; }
+			this.dropAt = null;
+			return this.judgeDrop(d.t, d.drop);
+		}
+		judgeDrop(ts, drop) {
+			if (!this.following || !this.strict) { return null; }
+			const ln = this.lastNamed;
+			if (ln && Math.abs(ln.t - ts) <= 1.0 && this.costOf(ln.ab) >= drop - 10) { return null; }   // the press named at that same moment paid for it
+			const j = this.targetJ(), gold = j >= 0 ? this.steps[j] : null;
+			let kind = null;
+			if (gold && (gold.kind === "wspec" || gold.kind === "eof")) { kind = gold.kind; }
+			else if (this.altAb === "wspec" || this.altAb === "eof") { kind = this.altAb; }
+			else {
+				for (let k = this.i; k < this.steps.length; k++) {
+					const st = this.steps[k];
+					if (!this.doneSet.has(k) && (st.kind === "wspec" || st.kind === "eof")) { kind = st.kind; break; }
+				}
+			}
+			if (!kind || Math.abs(ts - (this.specT[kind] || -1e9)) <= SPEC_DUP_S) { return null; }
+			this.specT[kind] = ts;
+			const took = this.takeAlt(kind);
+			const r = this.markCast(kind);
+			const h = this.history[this.history.length - 1];
+			if (h && !h.as) { h.as = kind; h.seen = "adrenaline"; }
+			return r || took ? kind : null;
+		}
 		// a slot's countdown number started (the look loop checks every rotation ability): a cast the 0.3-0.9 s look missed
 		onCoolStart(ts, abId) {
 			if (!this.following || !this.strict || !abId) { return; }
 			if (ts - this.lastSweep > LATE_S || this.sweepAb) { return; }
-			this.sweepAb = abId;
+			this.sweepAb = abId; this.lastNamed = { ab: abId, t: this.lastSweep };
 			const h = this.history[this.history.length - 1];
 			const took = this.takeAlt(abId);
 			const r = this.markCast(abId) || took;
