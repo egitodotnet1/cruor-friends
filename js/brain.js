@@ -181,6 +181,22 @@
 			if (ln && Math.abs(ln.t - ts) <= 1.0 && this.costOf(ln.ab) >= drop - 10) { return null; }   // the press named at that same moment paid for it
 			const j = this.targetJ(), gold = j >= 0 ? this.steps[j] : null;
 			let kind = null;
+			// 0.4.15 (his 12-09 clip: the gold sat on Wild Magic, whose slot shows only the clock, never a number): an unexplained drop that
+			// matches the gold ability's own cost (within 12 %) is the gold; the same for the purple
+			const fits = (id) => { const c = this.costOf(id); return c >= 15 && Math.abs(c - drop) <= 12; };
+			if (gold && gold.kind === "ab" && fits(gold.ab)) {
+				if (Math.abs(ts - (this.specT[gold.ab] || -1e9)) <= SPEC_DUP_S) { return null; }
+				this.specT[gold.ab] = ts; this.lastNamed = { ab: gold.ab, t: ts };
+				const r = this.markCast(gold.ab);
+				return r ? gold.ab : null;
+			}
+			if (this.altAb && this.altAb !== "wspec" && this.altAb !== "eof" && fits(this.altAb)) {
+				const a = this.altAb;
+				if (Math.abs(ts - (this.specT[a] || -1e9)) <= SPEC_DUP_S) { return null; }
+				this.specT[a] = ts; this.lastNamed = { ab: a, t: ts };
+				const took = this.takeAlt(a), r = this.markCast(a);
+				return r || took ? a : null;
+			}
 			if (gold && (gold.kind === "wspec" || gold.kind === "eof")) { kind = gold.kind; }
 			else if (this.altAb === "wspec" || this.altAb === "eof") { kind = this.altAb; }
 			else {
@@ -211,7 +227,8 @@
 			} else {
 				const ln = this.lastNamed;
 				if (ln && CR.family(ln.ab) === CR.family(name) && Math.abs(ts - ln.t) <= BUFF_DUP_S) { return null; }
-				this.lastNamed = { ab: name, t: ts };
+				if (Math.abs(ts - (this.specT[name] || -1e9)) <= BUFF_DUP_S) { return null; }   // 0.4.15: Runic Charge's own countdown came first
+				this.lastNamed = { ab: name, t: ts }; this.specT[name] = ts;
 			}
 			const took = this.takeAlt(name);
 			const r = this.markCast(name) || took;
@@ -220,8 +237,10 @@
 		// a slot's countdown number started (the look loop checks every rotation ability): a cast the 0.3-0.9 s look missed
 		onCoolStart(ts, abId) {
 			if (!this.following || !this.strict || !abId) { return; }
-			if (ts - this.lastSweep > LATE_S || this.sweepAb) { return; }
-			this.sweepAb = abId; this.lastNamed = { ab: abId, t: this.lastSweep };
+			const offGcd = !!(CR.ability(abId) && CR.ability(abId).k === "utility");   // 0.4.15: Runic Charge rides along with a GCD press
+			if (ts - this.lastSweep > LATE_S || (this.sweepAb && !offGcd)) { return; }
+			if (offGcd && Math.abs(ts - (this.specT[abId] || -1e9)) <= LATE_S + 1) { return; }
+			if (offGcd) { this.specT[abId] = ts; } else { this.sweepAb = abId; this.lastNamed = { ab: abId, t: this.lastSweep }; }
 			const h = this.history[this.history.length - 1];
 			const took = this.takeAlt(abId);
 			const r = this.markCast(abId) || took;

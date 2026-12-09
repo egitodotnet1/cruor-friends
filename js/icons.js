@@ -102,7 +102,9 @@
 	// A job = one slot's shift vectors, then the pictures scored a few at a time, in the same order and with the same sums as one call:
 	// matchSlot(px, ...) = matchStart + matchStep(all) + matchResult, so the answers are identical (G3a).
 	function matchStart(px, sx, sy, S, own) {
-		const t = templates(S), n = t.T.length, L = t.m.ox.length * 3, NS = (2 * SHIFT + 1) * (2 * SHIFT + 1);
+		// 0.4.15: Glacies' own learned pictures (Runic Charge, Smoke Tendrils: "learned", at the end of the list) only read countdowns;
+		// naming a slot stays CRUOR's own set, so the answers are still CRUOR's (G3a)
+		const t = templates(S), n = NAME_N(), L = t.m.ox.length * 3, NS = (2 * SHIFT + 1) * (2 * SHIFT + 1);
 		const w = own ? (t.jobWork = t.jobWork || { bufs: new Float64Array(NS * L), buf: new Float32Array(L), sc: new Float64Array(NS), best: new Float32Array(n) }) : t.work;
 		w.best.fill(-2);
 		const W = S + 2 * SHIFT, win = grab(px, sx - SHIFT, sy - SHIFT, W), sh = [];
@@ -143,6 +145,7 @@
 		job.i = end;
 		return job.i >= n;
 	}
+	function NAME_N() { const k = ART.icons.findIndex((ic) => ic.learned); return k < 0 ? ART.icons.length : k; }
 	function matchResult(job) {
 		const { n } = job, best = job.w.best;
 		if (job.top < -1) { return { id: null, score: 0, margin: 0, shift: [0, 0] }; }
