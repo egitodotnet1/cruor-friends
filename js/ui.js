@@ -172,7 +172,14 @@
 			if (key !== predictBars) { predictBars = key; reader.setBars(readerBarsOf(bars)); predictor.setBars(bars, autoFor(bars)); adren.reset(); life.reset(); adrV = null; lifeV = null; }
 		}
 		reader.sample(CR.now());
-		if (brain.following && brain.strict) { strictCooling(CR.now()); }
+		if (brain.following && brain.strict) {
+			const now2 = CR.now();
+			strictCooling(now2);
+			// 0.4.11: the loop reads adrenaline every look too (the purple must fit it; the card said "adren: 100%" all fight long before)
+			adrV = adren.read(barsNow(), now2);
+			brain.adr = adrV;
+			healthLine(now2);
+		}
 		if (brain.following) { brain.idle(reader.lastBusy); }
 		let bs = brain.following ? brain.state() : null;
 		if (bs && brain.viaPredict) { bs = Object.assign({}, bs, { title: `${T("Predict")} · ${T("loop")} · ${bs.title}` }); }

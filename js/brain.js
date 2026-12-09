@@ -35,7 +35,7 @@
 		clear() {
 			this.i = 0; this.basicsLeft = null; this.offplan = null; this.snap = null; this.assumed = null;
 			this.due = CR.now(); this.lastSweep = 0; this.presses = 0; this.done = false; this.history = [];
-			this.doneSet = new Set(); this.sweepAb = null;
+			this.doneSet = new Set(); this.sweepAb = null; this.altAb = null;
 		}
 		// follow a rotation from one of its parts to its end
 		follow(combo, part) {
@@ -99,12 +99,41 @@
 			}
 			return this.rotationPress(name) ? false : null;
 		}
+		// ---- 0.4.11 the purple (his 12-09: "it has to always have another option in case sunshine isnt available, in purple, this other
+		// option then triggers the next stage of the golden outline, it has to fit the adrenaline at the moment and be optimal"):
+		// the planner's own priority list (CRUOR's _pick) over what is on the bars, not cooling, and paid by the adrenaline read now;
+		// the gold step's ability is left out (an ultimate in gold leaves out every ultimate, as the planner's purple does).
+		styleOf(st) { const a = st && st.kind === "ab" ? CR.ability(st.ab) : null; return (a && a.style) || "magic"; }
+		altFor(j) {
+			const core = CR.predictCore, st = j >= 0 ? this.steps[j] : null;
+			if (!core || !st) { return null; }
+			const style = this.styleOf(st), lst = core.PRIORITY[style] || [], ults = core.ULTS[style] || [];
+			const idOfNm = (nm) => core.idOf(nm), slotNm = (nm) => this.slotOf(idOfNm(nm));
+			const goldNames = lst.map((e) => e[0]).filter((nm) => (st.kind === "ab" ? CR.family(idOfNm(nm)) === CR.family(st.ab) : idOfNm(nm) === st.kind));
+			const exclude = goldNames.some((nm) => ults.includes(nm)) ? ults.concat(goldNames) : goldNames;
+			const ready = (nm) => { const id = idOfNm(nm); return !!slotNm(nm) && !(this.cooling && this.cooling(id)); };
+			const adr = this.adr == null ? 100 : Math.min(100, Number(this.adr));
+			const got = core.pick(style, ready, adr, { n: 1, exclude });
+			if (!got.length) { return null; }
+			const id = idOfNm(got[0]), slot = slotNm(got[0]), a = CR.ability(id);
+			return { id, name: a ? CR.abilityName(a, this.lang()) : got[0], rect: slot ? slot.rect : null };
+		}
+		// a cast of the purple: the gold step is passed (the gold moves to the next stage), then the cast counts as usual
+		takeAlt(name) {
+			if (!this.altAb || CR.family(this.altAb) !== CR.family(name)) { return false; }
+			const j = this.targetJ(), st = j >= 0 ? this.steps[j] : null;
+			if (!st || (st.kind === "ab" && this.matches(st, name))) { return false; }
+			this.doneSet.add(j); this.settle();
+			return true;
+		}
 		strictIdent(abId, numbered) {
 			const h = this.history[this.history.length - 1];
 			if (numbered && abId) {
 				if (this.sweepAb && CR.family(this.sweepAb) === CR.family(abId)) { return; }   // already counted from its countdown
 				this.sweepAb = abId;
-				const r = this.markCast(abId);
+				const took = this.takeAlt(abId);
+				let r = this.markCast(abId);
+				if (took && r === false) { r = true; }                              // the purple stood in for the gold: never off plan
 				if (r === false) { this.offplan = { name: CR.abilityName(CR.ability(abId), this.lang()), t: CR.now() }; }
 				if (h) { h.seen = abId; h.as = r ? abId : (r === false ? "off-plan" : "ignored"); }
 				return;
@@ -127,7 +156,8 @@
 			if (ts - this.lastSweep > LATE_S || this.sweepAb) { return; }
 			this.sweepAb = abId;
 			const h = this.history[this.history.length - 1];
-			const r = this.markCast(abId);
+			const took = this.takeAlt(abId);
+			const r = this.markCast(abId) || took;
 			if (h && r) { h.seen = abId; h.as = abId; }
 		}
 		// after the last press: start over, or finish
@@ -292,6 +322,8 @@
 				if (order) { oi++; j = oi < order.length ? order[oi] : steps.length; } else { j++; }
 			}
 			if (!out.length) { return null; }
+			const alt = this.strict ? this.altFor(this.targetJ()) : null;
+			this.altAb = alt ? alt.id : null;
 			let partI = 0;
 			this.starts.forEach((s, k) => { if (s[0] <= this.i) { partI = k; } });
 			const part = this.starts[partI] ? this.starts[partI][1] : "";
@@ -301,7 +333,7 @@
 			return {
 				active: true, mode: "guide", plan: set, title: part && part !== set ? `${set} · ${part}` : set,
 				part_i: this.part + partI + 1, part_n: this.part + Math.max(1, this.starts.length), idx: done + 1, n: this.nPress, style,
-				steps: out, swaps, extras: [], alt: null,
+				steps: out, swaps, extras: [], alt: alt ? { name: alt.name, rect: alt.rect } : null,
 				offplan: this.offplan && now - this.offplan.t <= OFFPLAN_S ? this.offplan : null, tick_epoch: this.due,
 			};
 		}
