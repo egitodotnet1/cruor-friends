@@ -177,7 +177,9 @@
 			strictCooling(now2);
 			// 0.4.11: the loop reads adrenaline every look too (the purple must fit it; the card said "adren: 100%" all fight long before)
 			adrV = adren.read(barsNow(), now2);
-			brain.adr = adrV;
+			// 0.4.12: a look that misses the bar keeps the last read for 3 s, then counts 0 % (never "full": the purple must be payable)
+			if (adrV != null) { loopAdr = adrV; loopAdrT = now2; }
+			brain.adr = adrV != null ? adrV : (now2 - loopAdrT <= 3 ? loopAdr : null);
 			healthLine(now2);
 		}
 		if (brain.following) { brain.idle(reader.lastBusy); }
@@ -192,7 +194,7 @@
 	// 0.4.10 (his 12-09 Revolution clips): while Predict runs its loop, which rotation abilities show a countdown number on their slot, every
 	// look. The loop then passes over a step on cooldown, and a number that APPEARS within 3 s of a press is that press (a cast the
 	// 0.3-0.9 s look missed). Two looks in a row with a number, after two without: one flickering look is not a press (as predict.js).
-	let coolRun = {}, coolQuiet = {};
+	let coolRun = {}, coolQuiet = {}, loopAdr = null, loopAdrT = -1e9;
 	function strictCooling(now) {
 		if (!reader.px || !CR.icons || !CR.icons.has()) { return; }
 		const px = (x, y) => reader.px(x, y), seen = new Set();

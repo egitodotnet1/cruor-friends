@@ -112,7 +112,8 @@
 			const goldNames = lst.map((e) => e[0]).filter((nm) => (st.kind === "ab" ? CR.family(idOfNm(nm)) === CR.family(st.ab) : idOfNm(nm) === st.kind));
 			const exclude = goldNames.some((nm) => ults.includes(nm)) ? ults.concat(goldNames) : goldNames;
 			const ready = (nm) => { const id = idOfNm(nm); return !!slotNm(nm) && !(this.cooling && this.cooling(id)); };
-			const adr = this.adr == null ? 100 : Math.min(100, Number(this.adr));
+			// 0.4.12 (his "lack of adren can screw the readings"): no adrenaline read = 0 %, so the purple is always one he can pay
+			const adr = this.adr == null || Number.isNaN(Number(this.adr)) ? 0 : Math.max(0, Math.min(100, Number(this.adr)));
 			const got = core.pick(style, ready, adr, { n: 1, exclude });
 			if (!got.length) { return null; }
 			const id = idOfNm(got[0]), slot = slotNm(got[0]), a = CR.ability(id);
