@@ -144,7 +144,7 @@
 	}
 	let brain = null, loopT = null, tab = "play", playSet = null, playPart = 0, flash = "";
 	function wire() {
-		brain = new CR.Brain({ slotOf: CR.slotOf, lang });
+		brain = new CR.Brain({ slotOf: CR.slotOf, lang, cooling: (ab) => strictCool(ab) });
 		reader.onSweep = (ts) => { brain.onSweep(ts); predictor.onSweep(ts); };
 		reader.onIdent = (ts, slot) => {
 			const ab = slot ? st.abilityAt(slot.bar, slot.col) : null;
@@ -172,6 +172,7 @@
 			if (key !== predictBars) { predictBars = key; reader.setBars(readerBarsOf(bars)); predictor.setBars(bars, autoFor(bars)); adren.reset(); life.reset(); adrV = null; lifeV = null; }
 		}
 		reader.sample(CR.now());
+		if (brain.following && brain.strict) { strictCooling(CR.now()); }
 		if (brain.following) { brain.idle(reader.lastBusy); }
 		let bs = brain.following ? brain.state() : null;
 		if (bs && brain.viaPredict) { bs = Object.assign({}, bs, { title: `${T("Predict")} · ${T("loop")} · ${bs.title}` }); }
@@ -181,6 +182,26 @@
 		const period = Math.max(55, Math.min(1000, A.interval()));
 		loopT = setTimeout(loop, Math.max(15, period - (Date.now() - t0)));
 	}
+	// 0.4.10 (his 12-09 Revolution clips): while Predict runs its loop, which rotation abilities show a countdown number on their slot, every
+	// look. The loop then passes over a step on cooldown, and a number that APPEARS within 3 s of a press is that press (a cast the
+	// 0.3-0.9 s look missed). Two looks in a row with a number, after two without: one flickering look is not a press (as predict.js).
+	let coolRun = {}, coolQuiet = {};
+	function strictCooling(now) {
+		if (!reader.px || !CR.icons || !CR.icons.has()) { return; }
+		const px = (x, y) => reader.px(x, y), seen = new Set();
+		for (const s0 of brain.steps) {
+			if (s0.kind !== "ab" || seen.has(s0.ab)) { continue; }
+			seen.add(s0.ab);
+			const s = CR.slotOf(s0.ab);
+			if (!s) { continue; }
+			const cd = CR.icons.countdown(px, s.rect[0], s.rect[1], s.rect[2], s0.ab);
+			const on = cd != null && cd >= CR.icons.COUNTDOWN_MIN_PX, run = on ? (coolRun[s0.ab] || 0) + 1 : 0, quiet = coolQuiet[s0.ab] || 0;
+			if (run === 2 && quiet >= 2) { brain.onCoolStart(now, s0.ab); }
+			coolRun[s0.ab] = run;
+			coolQuiet[s0.ab] = on ? (run === 1 ? quiet : 0) : Math.min(255, quiet + 1);
+		}
+	}
+	const strictCool = (ab) => (coolRun[ab] || 0) >= 2;
 	// the predictor's state with its title in the player's language
 	function predictState() {
 		const now = CR.now();

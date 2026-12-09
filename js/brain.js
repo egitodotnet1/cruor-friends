@@ -6,16 +6,26 @@
 //   - inside "basics xN" any other press counts as one of the basics, but a spender there is off plan;
 //   - a rotation press that fits nowhere is flagged "off-plan" for 4 s and the place does not move.
 // What the screen cannot name (a basic, a special, a very short cooldown) is taken as the expected step.
+// 0.4.10 STRICT, for the rotation Predict runs (viaPredict; his 12-09 Revolution clips: "predict jumps with every cast on revo ... it targets
+// skills on cooldown, it should remain always on the best options till they are cast"):
+//   - a step is done only when THAT ability is seen cast (its slot's countdown number appears); a press the screen cannot name moves
+//     nothing, unless the step it stands on never shows a number (a special, EoF, a basic);
+//   - the step shown first is the first one not done whose ability is ready (no countdown on its slot): one on cooldown is passed over
+//     and waits, it is not dropped;
+//   - a later step cast early is marked done, so it is not asked for again while it cools; a step passed by STALE_N later casts in the
+//     same lap is dropped (Revolution never casts some abilities: clip 2 sat 8.5 s on a ready Smoke Tendrils).
 (function () {
 	const CR = (window.CR = window.CR || {});
 	const OFFPLAN_S = 4.0;
 	const BASICS = ["magic_basic", "ranged_basic", "melee_basic"];
+	const STALE_N = 4, LATE_S = 3.0;
 
 	CR.Brain = class {
 		// slotOf(abilityId) -> { rect: [x, y, w, h], key, pic } or null : where that ability is on the player's own bars
 		constructor(opts) {
 			opts = opts || {};
 			this.slotOf = opts.slotOf || (() => null);
+			this.cooling = opts.cooling || null;                // (abilityId) -> true while its slot shows a countdown number (strict mode)
 			this.lang = opts.lang || (() => "en");
 			this.loop = opts.loop !== false;                    // at the end: start over (his guide's way) or stop
 			this.idleRestart = opts.idleRestart == null ? 20 : opts.idleRestart;    // seconds without a press before it goes back to step 1 (0 = never)
@@ -25,6 +35,7 @@
 		clear() {
 			this.i = 0; this.basicsLeft = null; this.offplan = null; this.snap = null; this.assumed = null;
 			this.due = CR.now(); this.lastSweep = 0; this.presses = 0; this.done = false; this.history = [];
+			this.doneSet = new Set(); this.sweepAb = null;
 		}
 		// follow a rotation from one of its parts to its end
 		follow(combo, part) {
@@ -50,6 +61,75 @@
 			return out;
 		}
 		nextPress(j) { while (j < this.steps.length && this.isNote(this.steps[j])) { j++; } return j; }
+		get strict() { return this.viaPredict === true; }
+
+		// ---- strict (Predict's loop) --------------------------------------------------------------------------------------------------
+		stepReady(st) { return !(st.kind === "ab" && this.cooling && this.cooling(st.ab)); }
+		// the step to show first: the first not done whose ability is ready; all of them cooling = the first not done
+		targetJ() {
+			let first = -1;
+			for (let j = this.i; j < this.steps.length; j++) {
+				const st = this.steps[j];
+				if (this.isNote(st) || this.doneSet.has(j)) { continue; }
+				if (first < 0) { first = j; }
+				if (this.stepReady(st)) { return j; }
+			}
+			return first;
+		}
+		// the place moves past every step done; after the last: a new lap (or the end)
+		settle() {
+			for (;;) { const j = this.nextPress(this.i); if (j < this.steps.length && this.doneSet.has(j)) { this.i = j + 1; continue; } break; }
+			if (this.nextPress(this.i) < this.steps.length) { return; }
+			if (this.loop) { this.i = 0; this.basicsLeft = null; this.doneSet = new Set(); } else { this.following = false; this.done = true; }
+		}
+		// `name` was seen cast: the nearest step of it not done yet in this lap is done. true / false = off plan / null = not a rotation press
+		markCast(name) {
+			for (let j = this.i; j < this.steps.length; j++) {
+				const st = this.steps[j];
+				if (this.isNote(st) || this.doneSet.has(j) || st.kind !== "ab" || !this.matches(st, name)) { continue; }
+				this.doneSet.add(j);
+				for (let k = this.i; k < j; k++) {                       // a step left behind by STALE_N later casts is dropped
+					if (this.isNote(this.steps[k]) || this.doneSet.has(k)) { continue; }
+					let later = 0;
+					this.doneSet.forEach((d) => { if (d > k) { later++; } });
+					if (later >= STALE_N) { this.doneSet.add(k); }
+				}
+				this.settle();
+				return true;
+			}
+			return this.rotationPress(name) ? false : null;
+		}
+		strictIdent(abId, numbered) {
+			const h = this.history[this.history.length - 1];
+			if (numbered && abId) {
+				if (this.sweepAb && CR.family(this.sweepAb) === CR.family(abId)) { return; }   // already counted from its countdown
+				this.sweepAb = abId;
+				const r = this.markCast(abId);
+				if (r === false) { this.offplan = { name: CR.abilityName(CR.ability(abId), this.lang()), t: CR.now() }; }
+				if (h) { h.seen = abId; h.as = r ? abId : (r === false ? "off-plan" : "ignored"); }
+				return;
+			}
+			if (h) { h.seen = numbered ? "?" : null; }
+			if (numbered || this.sweepAb) { return; }
+			const j = this.targetJ(), st = j >= 0 ? this.steps[j] : null;   // no number: only a step that never shows one may take it
+			if (!st || st.kind === "ab") { return; }
+			if (st.kind === "basic") {
+				const left = (j === this.i && this.basicsLeft != null ? this.basicsLeft : st.count || 1) - 1;
+				if (left > 0) { this.basicsLeft = left; if (h) { h.as = "basic"; } return; }
+				this.basicsLeft = null;
+			}
+			this.doneSet.add(j); this.settle();
+			if (h) { h.as = st.kind; }
+		}
+		// a slot's countdown number started (the look loop checks every rotation ability): a cast the 0.3-0.9 s look missed
+		onCoolStart(ts, abId) {
+			if (!this.following || !this.strict || !abId) { return; }
+			if (ts - this.lastSweep > LATE_S || this.sweepAb) { return; }
+			this.sweepAb = abId;
+			const h = this.history[this.history.length - 1];
+			const r = this.markCast(abId);
+			if (h && r) { h.seen = abId; h.as = abId; }
+		}
 		// after the last press: start over, or finish
 		wrap() {
 			if (this.nextPress(this.i) < this.steps.length) { return; }
@@ -97,6 +177,14 @@
 		// the bar went dark: an ability was used. Move on at once (the strip slides on the press); the name follows a moment later.
 		onSweep(ts) {
 			if (!this.following) { return; }
+			if (this.strict) {                                                   // strict: nothing moves until the press is named
+				this.snap = { i: this.i, basicsLeft: this.basicsLeft }; this.sweepAb = null;
+				const j = this.targetJ();
+				this.lastSweep = ts; this.presses++;
+				this.due = ts + this.ticksOf(j >= 0 ? this.steps[j] : null) * CR.TICK;
+				this.history.push({ t: ts, as: null, seen: null });
+				return;
+			}
 			this.snap = { i: this.i, basicsLeft: this.basicsLeft };
 			const st = this.advanceExpected();
 			this.assumed = st;
@@ -108,6 +196,7 @@
 		// which slot showed a new countdown number (abId = the ability set on that slot, or null), or no number at all (numbered = false)
 		onIdent(ts, abId, numbered) {
 			if (!this.snap) { return; }
+			if (this.strict) { this.snap = null; this.strictIdent(abId, numbered); return; }
 			const snap = this.snap, st = this.assumed;
 			this.snap = null;
 			const h = this.history[this.history.length - 1];
@@ -131,11 +220,13 @@
 		// by hand: one press forward or back
 		nudge(d) {
 			if (!this.following) { return; }
-			if (d > 0) { this.advanceExpected(); this.wrap(); }
+			if (d > 0 && this.strict) { const j = this.targetJ(); if (j >= 0) { this.doneSet.add(j); this.settle(); } }
+			else if (d > 0) { this.advanceExpected(); this.wrap(); }
 			else {
 				let j = this.i - 1;
 				while (j >= 0 && this.isNote(this.steps[j])) { j--; }
 				this.i = Math.max(0, j); this.basicsLeft = null;
+				this.doneSet.forEach((k) => { if (k >= this.i) { this.doneSet.delete(k); } });
 				while (this.i > 0 && this.isNote(this.steps[this.i - 1])) { this.i--; }
 			}
 			this.due = CR.now(); this.snap = null;
@@ -163,6 +254,18 @@
 			if (!this.following) { return null; }
 			const now = CR.now(), steps = this.steps, out = [], swaps = [];
 			let gear = null, j = this.i, style = null;
+			// strict: the ready target first, then the ones it passed over (still cooling: next once ready), then the steps after it
+			let order = null, oi = 0;
+			if (this.strict) {
+				const t = this.targetJ(), after = [], before = [];
+				for (let k = this.i; k < steps.length; k++) {
+					if (this.doneSet.has(k) || k === t) { continue; }
+					if (this.isNote(steps[k])) { if (k > t) { after.push(k); } continue; }
+					(k < t ? before : after).push(k);
+				}
+				order = t >= 0 ? [t].concat(before, after) : [];
+				j = order.length ? order[0] : steps.length;
+			}
 			while (j < steps.length && out.length < 5) {
 				const st = steps[j];
 				if (this.isNote(st)) {
@@ -186,13 +289,14 @@
 						icon: a && a.icon ? `icons/${a.icon}` : null, fire: this.due + out.length * CR.GCD, gear, tag: CR.specLabel(st) });
 					gear = null;
 				}
-				j++;
+				if (order) { oi++; j = oi < order.length ? order[oi] : steps.length; } else { j++; }
 			}
 			if (!out.length) { return null; }
 			let partI = 0;
 			this.starts.forEach((s, k) => { if (s[0] <= this.i) { partI = k; } });
 			const part = this.starts[partI] ? this.starts[partI][1] : "";
-			const done = steps.slice(0, this.i).reduce((n, s) => n + (CR.isPress(s) || s.kind === "basic" ? 1 : 0), 0);
+			let done = steps.slice(0, this.i).reduce((n, s) => n + (CR.isPress(s) || s.kind === "basic" ? 1 : 0), 0);
+			if (this.strict) { this.doneSet.forEach((k) => { if (k >= this.i) { done++; } }); }
 			const set = this.combo.set || "Rotation";
 			return {
 				active: true, mode: "guide", plan: set, title: part && part !== set ? `${set} · ${part}` : set,
