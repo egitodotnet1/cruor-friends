@@ -187,6 +187,15 @@
 				if (drop > 0 && brain.onAdrDrop(now2, drop)) { adrHist = [[now2, Math.min(100, adrV)]]; }
 			}
 			brain.tickDrop(now2);
+			// 0.4.14: his buff bar (read about once a second); a buff that was off and is now on = its cast
+			if (buffs) {
+				const sz = A.size();
+				const bm = sz.w ? buffs.read((x, y, w, h) => A.capture(x, y, w, h), sz.w, sz.h, now2) : null;
+				if (bm && bm !== loopBuffs) {
+					if (loopBuffs) { for (const k of Object.keys(bm)) { if (bm[k] === true && loopBuffs[k] === false) { brain.onBuffStart(k, brain.lastSweep > 0 && now2 - brain.lastSweep <= 2.5 ? brain.lastSweep : now2); } } }
+					loopBuffs = bm;
+				}
+			}
 			if (adrV != null) { loopAdr = adrV; loopAdrT = now2; }
 			brain.adr = adrV != null ? adrV : (now2 - loopAdrT <= 3 ? loopAdr : null);
 			healthLine(now2);
@@ -203,7 +212,7 @@
 	// 0.4.10 (his 12-09 Revolution clips): while Predict runs its loop, which rotation abilities show a countdown number on their slot, every
 	// look. The loop then passes over a step on cooldown, and a number that APPEARS within 3 s of a press is that press (a cast the
 	// 0.3-0.9 s look missed). Two looks in a row with a number, after two without: one flickering look is not a press (as predict.js).
-	let coolRun = {}, coolQuiet = {}, loopAdr = null, loopAdrT = -1e9, adrHist = [];
+	let coolRun = {}, coolQuiet = {}, loopAdr = null, loopAdrT = -1e9, adrHist = [], loopBuffs = null;
 	function strictCooling(now) {
 		if (!reader.px || !CR.icons || !CR.icons.has()) { return; }
 		const px = (x, y) => reader.px(x, y), seen = new Set();

@@ -18,7 +18,7 @@
 	const CR = (window.CR = window.CR || {});
 	const OFFPLAN_S = 4.0;
 	const BASICS = ["magic_basic", "ranged_basic", "melee_basic"];
-	const STALE_N = 4, LATE_S = 3.0, SPEC_DROP = 20, SPEC_DUP_S = 3.0, SPEC_WAIT_S = 1.2;
+	const STALE_N = 4, LATE_S = 3.0, SPEC_DROP = 20, SPEC_DUP_S = 3.0, SPEC_WAIT_S = 1.2, BUFF_DUP_S = 4.0;
 
 	CR.Brain = class {
 		// slotOf(abilityId) -> { rect: [x, y, w, h], key, pic } or null : where that ability is on the player's own bars
@@ -196,6 +196,26 @@
 			const h = this.history[this.history.length - 1];
 			if (h && !h.as) { h.as = kind; h.seen = "adrenaline"; }
 			return r || took ? kind : null;
+		}
+		// 0.4.14 (his 12-09 "they can be tracked by their buffs"): a buff that APPEARS on his buff bar is the cast that gives it. The
+		// Instability buff = the FSoA special (no number of its own); Sunshine / Tsunami / Runic Charge / Sonic Wave as a second witness
+		// to their countdown (a missed number no longer stalls the loop). Counted once: a cast already seen in the last 4 s is not again.
+		onBuffStart(buff, ts) {
+			if (!this.following || !this.strict) { return null; }
+			const MAP = { instability: "wspec", greater_sunshine: "greater_sunshine", tsunami: "tsunami", runic_charge: "runic_charge", sonic_wave: "greater_sonic_wave" };
+			const name = MAP[buff];
+			if (!name) { return null; }
+			if (name === "wspec" || name === "eof") {
+				if (Math.abs(ts - (this.specT[name] || -1e9)) <= BUFF_DUP_S) { return null; }
+				this.specT[name] = ts;
+			} else {
+				const ln = this.lastNamed;
+				if (ln && CR.family(ln.ab) === CR.family(name) && Math.abs(ts - ln.t) <= BUFF_DUP_S) { return null; }
+				this.lastNamed = { ab: name, t: ts };
+			}
+			const took = this.takeAlt(name);
+			const r = this.markCast(name) || took;
+			return r ? name : null;
 		}
 		// a slot's countdown number started (the look loop checks every rotation ability): a cast the 0.3-0.9 s look missed
 		onCoolStart(ts, abId) {
