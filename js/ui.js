@@ -144,7 +144,7 @@
 	}
 	let brain = null, loopT = null, tab = "play", playSet = null, playPart = 0, flash = "";
 	function wire() {
-		brain = new CR.Brain({ slotOf: CR.slotOf, lang, cooling: (ab) => strictCool(ab) });
+		brain = new CR.Brain({ slotOf: CR.slotOf, lang, cooling: (ab) => strictCool(ab), cdSec: (ab) => strictSec(ab) });
 		reader.onSweep = (ts) => { brain.onSweep(ts); predictor.onSweep(ts); };
 		reader.onIdent = (ts, slot) => {
 			const ab = slot ? st.abilityAt(slot.bar, slot.col) : null;
@@ -198,6 +198,25 @@
 			}
 			if (adrV != null) { loopAdr = adrV; loopAdrT = now2; }
 			brain.adr = adrV != null ? adrV : (now2 - loopAdrT <= 3 ? loopAdr : null);
+			// 0.4.17: the purple builds for a gold that cannot be paid yet (a setting, on unless switched off); Tsunami's need follows the
+			// Glacial Embrace stacks, read twice a second from the buff bar
+			brain.buildFirst = st.data.look.loopBuild !== false;
+			// 0.4.18: which Sonic Wave is on his bar (the Greater one takes 20 / 45 off the next spender, the plain one 10 / 35). Asked
+			// every 2 s while its slot shows no countdown; the last sure answer is kept (a dimmed slot gives none).
+			if (CR.icons && CR.icons.sonicKind && reader.px && now2 - sonicT >= 2) {
+				sonicT = now2;
+				const ss = CR.slotOf("greater_sonic_wave");
+				if (ss && !strictCool("greater_sonic_wave")) {
+					const k = CR.icons.sonicKind((x, y) => reader.px(x, y), ss.rect[0], ss.rect[1], ss.rect[2]);
+					if (k && (k.kind === "greater" || k.kind === "plain")) { sonicSeen = k.kind; }
+				}
+			}
+			brain.sonicGreater = sonicSeen === "greater";
+			if (stacks && buffs && now2 - glacialT >= 0.5) {
+				glacialT = now2;
+				const g = stacks.read(buffs, (x, y, w, h) => A.capture(x, y, w, h), now2);
+				brain.glacial = typeof g === "number" ? g : null;
+			}
 			healthLine(now2);
 		}
 		if (brain.following) { brain.idle(reader.lastBusy); }
@@ -212,7 +231,8 @@
 	// 0.4.10 (his 12-09 Revolution clips): while Predict runs its loop, which rotation abilities show a countdown number on their slot, every
 	// look. The loop then passes over a step on cooldown, and a number that APPEARS within 3 s of a press is that press (a cast the
 	// 0.3-0.9 s look missed). Two looks in a row with a number, after two without: one flickering look is not a press (as predict.js).
-	let coolRun = {}, coolQuiet = {}, coolLatch = {}, loopAdr = null, loopAdrT = -1e9, adrHist = [], loopBuffs = null;
+	let coolRun = {}, coolQuiet = {}, coolLatch = {}, loopAdr = null, loopAdrT = -1e9, adrHist = [], loopBuffs = null, glacialT = -1e9;
+	let sonicT = -1e9, sonicSeen = null;
 	function strictCooling(now) {
 		if (!reader.px || !CR.icons || !CR.icons.has()) { return; }
 		const px = (x, y) => reader.px(x, y), seen = new Set();
@@ -229,9 +249,22 @@
 			// 0.4.16 (his 12-09 dummy log: Dragon Breath 21, Combust 35 px of number on screen, yet not "on cooldown": the number read
 			// drops out for a look and the run started over): on cooldown from 2 looks with a number until 4 looks in a row without one
 			if (run >= 2) { coolLatch[s0.ab] = true; } else if (!on && coolQuiet[s0.ab] >= 4) { coolLatch[s0.ab] = false; }
+			// 0.4.18: the seconds on the number, when the icon reader can read them (CR.icons.seconds). Kept with the time of the read.
+			if (on && CR.icons.seconds) {
+				const sec = CR.icons.seconds(px, s.rect[0], s.rect[1], s.rect[2], s0.ab);
+				if (typeof sec === "number" && sec >= 0) { coolSec[s0.ab] = [sec, now]; }
+			}
 		}
 	}
 	const strictCool = (ab) => !!coolLatch[ab] || (coolRun[ab] || 0) >= 2;
+	// seconds left on an ability's countdown: the last good read, counted down since; null when it is not cooling or the number was
+	// not read in the last 3 s (the loop then behaves as it did before it knew seconds)
+	const coolSec = {};
+	const strictSec = (ab) => {
+		const e = coolSec[ab], now = CR.now();
+		if (!e || !strictCool(ab) || now - e[1] > 3 || now < e[1]) { return null; }
+		return Math.max(0, e[0] - (now - e[1]));
+	};
 	// the predictor's state with its title in the player's language
 	function predictState() {
 		const now = CR.now();
@@ -522,6 +555,8 @@
 			h("p", { class: "dim" }, T("Hotkey: Alt+1 with the mouse over one of your marked bars switches predict on or off.")),
 			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.magic2 !== false, onchange: (e) => { L.magic2 = e.target.checked; st.save(); predictor.magic2 = L.magic2; render(); } }),
 				T("30s burst planner: open with Sunshine / DS / Berserk / NI and maximize window DPS"))),
+			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.loopBuild !== false, onchange: (e) => { L.loopBuild = e.target.checked; st.save(); render(); } }),
+				T("the loop looks ahead: it saves and builds adrenaline for the opener (Sunshine) and starts a new lap when the opener is ready again (off: the loop as it was in 0.4.16)"))),
 			h("div", { class: "row" }, T("my keys: Incite Fear"), h("input", { class: "key", value: L.keyIncite, onchange: (e) => { L.keyIncite = e.target.value.trim().slice(0, 16); st.save(); } }),
 				T("Exsanguinate"), h("input", { class: "key", value: L.keyExsang, onchange: (e) => { L.keyExsang = e.target.value.trim().slice(0, 16); st.save(); } })),
 			h("h3", {}, T("When it runs")),

@@ -3,7 +3,7 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.4.16";
+	CR.VERSION = "0.4.19";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",
@@ -143,6 +143,8 @@
 			"Ataques especiais: escolha \"Weapon Special Attack\" ou \"Essence of Finality\" no espaço da própria habilidade. Deixe armas, colares e outros itens em \"nada, ou um item\".",
 		"Few abilities on this bar, so its icon size, spacing and left edge were copied from your first bar. Check the boxes with \"Test on screen\".":
 			"Poucas habilidades nesta barra: o tamanho dos ícones, o espaçamento e a borda esquerda foram copiados da sua primeira barra. Confira as caixas com \"Testar na tela\".",
+		"the loop looks ahead: it saves and builds adrenaline for the opener (Sunshine) and starts a new lap when the opener is ready again (off: the loop as it was in 0.4.16)":
+			"o loop olha à frente: guarda e junta adrenalina para a abertura (Sunshine) e começa uma nova volta quando ela fica pronta de novo (desligado: o loop como era na 0.4.16)",
 	};
 	CR.PT = PT;
 	CR.t = function (s, ...args) {

@@ -153,7 +153,28 @@
 		if (k === "eof special") { return "eof"; }
 		return k.replace(/'/g, "").replace(/\s+/g, "_");
 	}
-	CR.predictCore = { PRIORITY, ULTS, FULL, pick, options, choose, rule7, idOf };
+	// 0.4.17: ONE table of what an ability needs (adrenaline %), for everything outside CRUOR's own pick: the loop's purple and its
+	// adrenaline-drop check (brain.js), the burst layer (magic.js) and the `needs` handed to pick(). CRUOR's list above stays the base
+	// (his own numbers, 1:1 with CRUOR, never edited here). On top of it, what was read since:
+	//   - the FSoA special needs 45 % on his accounts (measured on Felca 12-08: the RS Wiki's 50 % less the ring of vigour's 10 %);
+	//   - the Legatus special in the necklace: 35 % (RS Wiki "Legatus's Emberstaff", read 12-09; not yet measured on his account);
+	//   - Smoke Tendrils: 0 % (RS Wiki: -15 % -> 0 % on 2 March 2026); Natural Instinct: a full bar;
+	//   - Tsunami: 100 % less 12 % per Glacial Embrace stack, 40 % at five (RS Wiki; = CRUOR's own rule).
+	// omnipower: the game asks for 60 (wiki 12-09; his films: cast at 85, 94 and 100 %, never lower); CRUOR's list says 54
+	const NEED_FIX = { magic: { wspec: 45, eof: 35, smoke_tendrils: 0, natural_instinct: 100, omnipower: 60 } };
+	function needFor(style, id, ctx) {
+		const fam = (x) => (CR.family ? CR.family(x) : x);
+		if (fam(id) === "tsunami") { const g = ctx && typeof ctx.glacial === "number" ? Math.max(0, Math.min(5, ctx.glacial)) : 0; return Math.max(40, 100 - 12 * g); }
+		const fix = NEED_FIX[style] || {};
+		if (Object.prototype.hasOwnProperty.call(fix, id)) { return fix[id]; }
+		const inList = (lst) => { for (const e of lst || []) { const eid = idOf(e[0]); if (eid === id || fam(eid) === fam(id)) { return Number(e[1]) || 0; } } return null; };
+		let n = inList(PRIORITY[style]);
+		if (n == null) { for (const lst of Object.values(PRIORITY)) { n = inList(lst); if (n != null) { break; } } }
+		// 0.4.18: FULL (94) is how CRUOR's own bar reader sees a full bar. This app reads the bar in real per cents and the game asks
+		// for 100: at 94-99 % an ultimate was shown as payable while the game kept it dark.
+		return n == null ? 0 : (n === FULL ? 100 : n);
+	}
+	CR.predictCore = { PRIORITY, ULTS, FULL, pick, options, choose, rule7, idOf, needFor };
 
 	// outside a browser (Node test harnesses that load only this file): the icon reader comes with it. In Alt1 index.html loads both first.
 	if (!CR.icons && typeof module === "object" && typeof require === "function") { try { require("./iconart.js"); require("./icons.js"); } catch (e) { /* run without pictures */ } }
@@ -175,6 +196,7 @@
 	// ability only after that ability has been the pick for GOLD_HOLD_S in a row, unless the gold itself was seen pressed (its number)
 	// or can no longer be pressed. (Read as 0.1 s: 0.1 ms is shorter than one look.)
 	const GOLD_HOLD_S = 0.1;
+	const BAR_ON_S = 2;                                       // 0.4.17: a buff seen on the buff bar counts as on for this long (its time left is not known)
 	// 0.3.8 (spec "wait to see the press go through"): after a press, the gold waits up to PENDING_S for its own number before it moves;
 	// meanwhile it shows dimmed ("pressed?"). BEYOND CRUOR, like the magic layer and the buff timeline below.
 	// 12-08 revision: nothing confirmed by PENDING_S = the press was refused: the gold moves on and that ability is left out PARK_S
@@ -694,7 +716,7 @@
 				const sp = this.spells || {}, fired = this.tsunamiAt != null ? now - this.tsunamiAt : null;
 				sr = CR.spellRules({ glacial: sp.glacial, tithe: sp.tithe, active: this.activeSpell(now), adr,
 					tsunamiCd: fired != null ? Math.max(0, 60 - fired) : null, tsunamiFiredAgo: fired, glacialAge: sp.glacialRose ? now - sp.glacialRose : null,
-					sunshineOn: !!(this.buffT && this.buffT.greater_sunshine > now) });
+					sunshineOn: !!(this.buffT && this.buffT.greater_sunshine > now) || (this.buffs || {}).greater_sunshine === true });
 				needs = { Tsunami: sr.tsunamiNeed };
 			}
 			let names = pick(style, ready, adr, { n: 5, sup, needs });
@@ -705,7 +727,7 @@
 			if (this.magic2 && (CR.windowLayer || CR.magicLayer)) {
 				const idsByStyle = {
 					magic: ["greater_sunshine", "tsunami", "wspec", "asphyxiate", "wild_magic", "omnipower", "eof", "natural_instinct", "runic_charge",
-						"greater_concentrated_blast", "dragon_breath", "combust", "corruption_blast", "greater_sonic_wave", "impact", "greater_chain", "magic_basic"],
+						"greater_concentrated_blast", "dragon_breath", "combust", "corruption_blast", "greater_sonic_wave", "impact", "greater_chain", "magic_basic", "smoke_tendrils"],
 					ranged: ["greater_deaths_swiftness", "natural_instinct", "imbue_shadows", "galeshot", "wspec", "eof", "deadshot", "snap_shot", "rapid_fire", "greater_ricochet", "shadow_tendrils", "snipe"],
 					melee: ["berserk", "natural_instinct", "meteor_strike", "chaos_roar", "overpower", "wspec", "eof", "hurricane", "greater_flurry", "assault", "greater_fury", "dismember"],
 				};
@@ -731,7 +753,16 @@
 					combustLast: this.lastSeenId === "combust",
 					glacial: (this.spells || {}).glacial,
 					gconcReadyFor: this.readySince.greater_concentrated_blast != null ? now - this.readySince.greater_concentrated_blast : null,
+					hp: typeof this.prevLife === "number" ? this.prevLife : null,
 				};
+				// 0.4.17: the buff bar as a second witness (buffs.js reads it about once a second). The timers above start only when a press
+				// is seen by its countdown number, and the FSoA special never shows one: with Instability on his buff bar the layer no longer
+				// asks for the special again, and a Sunshine or Tsunami cast the look missed still opens its window. A buff seen there
+				// counts as on for BAR_ON_S: the icon alone does not say how long it has left. A buff NOT seen changes nothing (unknown).
+				const bb = this.buffs || {};
+				if (bb.greater_sunshine === true) { stIn.buff.sunshine = Math.max(stIn.buff.sunshine, BAR_ON_S); }
+				if (bb.instability === true) { stIn.buff.instability = Math.max(stIn.buff.instability, BAR_ON_S); }
+				if (bb.tsunami === true) { stIn.buff.tsunamiCrit = Math.max(stIn.buff.tsunamiCrit, BAR_ON_S); }
 				const ml = CR.windowLayer ? CR.windowLayer(style, stIn) : (style === "magic" ? CR.magicLayer(stIn) : null);
 				if (ml) {
 					this.magic = ml;
@@ -740,7 +771,10 @@
 						const e = lst.find((x) => idOf(x[0]) === id);
 						return e ? e[0] : id.replace(/_/g, " ");
 					};
-					const layerNeeds = Object.assign({ "Natural instinct": 100 }, needs || {});
+					// 0.4.17: the layer and pick() now count the same costs (the layer let the FSoA special through at 45 %, pick() then
+					// asked for 50 and dropped it)
+					const layerNeeds = Object.assign({ "Natural instinct": 100 },
+						style === "magic" ? { "Weapon special": needFor("magic", "wspec"), "EoF special": needFor("magic", "eof") } : {}, needs || {});
 					if (ml.exclude.length || ml.pick) {
 						const ex = ml.exclude.map(nameOf);
 						layerEx = ex; layerFirst = ml.pick ? nameOf(ml.pick) : null;

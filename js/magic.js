@@ -20,7 +20,7 @@
 	const FULL = 94, GCD = 1.8, GAIN = 9, ARRIVE_S = 10, HOLD_NI_S = 12, KEEP_RC_S = 15;
 	const NEED = {
 		greater_sunshine: FULL, natural_instinct: FULL, tsunami: 100, wspec: 45,
-		asphyxiate: 25, wild_magic: 25, omnipower: 54, eof: 30,
+		asphyxiate: 25, wild_magic: 25, omnipower: 54, eof: 35,      // eof: the Legatus special (RS Wiki 12-09; = predict.js needFor)
 		greater_deaths_swiftness: FULL, deadshot: 60, snap_shot: 25, rapid_fire: 25,
 		berserk: FULL, meteor_strike: 60, overpower: 60, hurricane: 25, greater_flurry: 25, assault: 25,
 	};
@@ -109,6 +109,12 @@
 				out.why = "W_BUILD";
 				out.hint = "Sun: build → Tsunami";
 				return withRc(out);
+			}
+			// 0.4.17 Smoke Tendrils (RS Wiki 12-09: 0 % adrenaline since 2 March 2026, four hits that always crit). With Tsunami's crit
+			// adrenaline or Instability running every hit pays back, so it goes before the thresholds. It hurts the caster: never under
+			// half life (life unknown = allowed).
+			if (has(s, "smoke_tendrils") && (on(s, "tsunamiCrit") || on(s, "instability")) && !(typeof s.hp === "number" && s.hp < 50)) {
+				return withRc(Object.assign(out, { pick: "smoke_tendrils", why: "W4", hint: "Sun: Smoke Tendrils (crits)" }));
 			}
 			// Consume Channelled Might (9s Tumeken crit dmg buff) or GConc (+21% crit) on Omnipower / Wild Magic / Legatus EoF
 			if ((s.gconcLast || on(s, "might")) && has(s, "omnipower") && adr >= NEED.omnipower) {

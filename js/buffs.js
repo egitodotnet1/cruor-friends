@@ -58,12 +58,27 @@
 		for (let i = 0, j = 0; i < w * h; i++, j += 4) { a[3 * i] = img.data[j]; a[3 * i + 1] = img.data[j + 1]; a[3 * i + 2] = img.data[j + 2]; }
 		return a;
 	}
-	CR.buffCore = { bestMatch, region, SEEN, pics: () => PICS.map((p) => p.name), pic: (name) => PICS.find((p) => p.name === name) || null };
+	CR.buffCore = { bestMatch, region, SEEN, pics: () => PICS.map((p) => p.name), pic: (name) => PICS.find((p) => p.name === name) || null, picAt: (k) => PICS[k] || null };   // picAt: 0.4.19, two pictures may share a name
 
+	const SIZE = (p) => (p.w >= 30 ? "large" : "small");
+	// which sizes each name has a picture at, per side (a name with no picture at the live size cannot be seen: "not known", null)
+	const SIZES = { buffs: {}, debuffs: {} };
+	PICS.forEach((p) => { (SIZES[p.side][p.name] = SIZES[p.side][p.name] || new Set()).add(SIZE(p)); });
+	// LOCK_HOLD: the lock holds only while a picture of the locked size was seen in the last LOCK_HOLD s (a client switched to the other
+	// icon size, or a false first sighting, frees it); the other size must have been unseen for LOCK_OTHER s
+	const LOCK_HOLD = 30, LOCK_OTHER = 60;
 	// the live reader. read(cap, w, h, now) -> { balance_by_force: true / false, ... } for the side whose bar has been found, or null
 	CR.Buffs = class {
-		constructor() { this.band = { buffs: null, debuffs: null }; this.scanY = 0; this.pi = 0; this.t = -1e9; this.state = null; }
-		reset() { this.band = { buffs: null, debuffs: null }; this.scanY = 0; this.pi = 0; this.t = -1e9; this.state = null; }
+		constructor() { this.reset(); }
+		reset() { this.band = { buffs: null, debuffs: null }; this.scanY = 0; this.pi = 0; this.t = -1e9; this.state = null; this.pic = []; this.seen = { buffs: { small: -1e9, large: -1e9 }, debuffs: { small: -1e9, large: -1e9 } }; }
+		// 0.4.19: the icon size this side's pictures have been seen at ("small" = CRUOR's 24 px wide, "large" = the 34 px wide), or null
+		sawSize(p, now) { this.seen[p.side][SIZE(p)] = now; }
+		sizeOf(side, now) {
+			const s = this.seen[side];
+			if (s.large > s.small && s.small < now - LOCK_OTHER && s.large >= now - LOCK_HOLD) { return "large"; }
+			if (s.small > s.large && s.large < now - LOCK_OTHER && s.small >= now - LOCK_HOLD) { return "small"; }
+			return null;                                                       // not locked: every picture is read
+		}
 		read(cap, w, h, now) {
 			if (!PICS.length || !(w > 30) || !(h > 20)) { return this.state; }
 			if (now - this.t < 1.0) { return this.state; }
@@ -77,7 +92,7 @@
 					if (rh >= p.h) {
 						const reg = region(cap, x0, y0, sw, rh);
 						const [sc, x, y] = reg ? bestMatch(reg, sw, rh, p) : [0, 0, 0];
-						if (sc >= SEEN) { this.band[p.side] = { x: Math.max(0, x0 + x - BAND_W / 2), y: Math.max(0, y0 + y - BAND_UP), w: BAND_W, h: BAND_UP + BAND_DOWN }; }
+						if (sc >= SEEN) { this.band[p.side] = { x: Math.max(0, x0 + x - BAND_W / 2), y: Math.max(0, y0 + y - BAND_UP), w: BAND_W, h: BAND_UP + BAND_DOWN }; this.sawSize(p, now); }
 					}
 				}
 				this.pi = (this.pi + 1) % PICS.length;
@@ -93,11 +108,25 @@
 				if (!reg) { continue; }
 				// 0.4.14: with the five large magic pictures a full read took ~60 ms; the pictures are read in two halves on alternate
 				// reads (a buff is seen within 2 s instead of 1 s), the other half keeps its last answer
+				// 0.4.19 (OPUS 12-09): a buff may have two pictures (CRUOR's small one and one at the large icon size, same name); each
+				// picture keeps its own answer (this.pic). The name is on when any of its pictures is seen; unknown when none is seen and
+				// one has not been read yet (it might be the one that is there); off only when every picture says no
+				// A client shows ONE buff-icon size. While a picture of one size has been seen on this side in the last LOCK_HOLD s (finding the
+				// bar needs one) and none of the other size for LOCK_OTHER s, the other size's pictures are not read: they count as false when
+				// the name also has a picture at the live size (so a small-icon client gets exactly CRUOR's small-picture answers, as 0.4.18),
+				// and as null ("not known": the app cannot see that buff on this client) when it has none. Fewer pictures read than 0.4.18.
+				this.pic = this.pic || [];
+				const sz = this.sizeOf(side, now);
 				PICS.forEach((p, k) => {
 					if (p.side !== side) { return; }
 					any = true;
-					if ((k & 1) !== this.half) { out[p.name] = this.state && Object.prototype.hasOwnProperty.call(this.state, p.name) ? this.state[p.name] : null; return; }
-					out[p.name] = bestMatch(reg, bw, bh, p)[0] >= SEEN;
+					if (sz && SIZE(p) !== sz) { this.pic[k] = SIZES[side][p.name].has(sz) ? false : null; }   // no picture at the live size: not known
+					else if ((k & 1) === this.half) { this.pic[k] = bestMatch(reg, bw, bh, p)[0] >= SEEN; if (this.pic[k]) { this.sawSize(p, now); } }
+					const v = this.pic[k] == null ? null : this.pic[k], had = Object.prototype.hasOwnProperty.call(out, p.name), cur = had ? out[p.name] : undefined;
+					if (!had) { out[p.name] = v; }
+					else if (cur === true || v === true) { out[p.name] = true; }
+					else if (cur === null || v === null) { out[p.name] = null; }
+					else { out[p.name] = false; }
 				});
 			}
 			this.state = any ? out : null;

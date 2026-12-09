@@ -71,7 +71,72 @@
 		for (const d of DIGITS) { let s = 0; for (let k = 0; k < p.length; k++) { s += Math.abs(p[k] - d.p[k]); } s /= p.length; if (!best || s < best[0]) { best = [s, d.n]; } }
 		return best && best[0] <= DIG_MAX ? best[1] : null;
 	}
-	CR.stacksCore = { locate, readDigit, tsunamiNeed };
+	// ---- 0.4.19 (OPUS 12-09, S2): the same icon at the LARGE buff-icon size (40 px boxes, his 12-09 setting), from his own recording
+	// (dev/rec_scan/make_stack_big.py). The icon is see-through (the scene shows round the ice spike), so it is found by a MASKED picture:
+	// only the spike's own pixels, away from the timer and the stack text. The count is read as CRUOR reads it (a grey patch of the digit
+	// between the brackets, contrast-normalised, nearest learned patch), +-1 px. Any doubt -> null.
+	const B = D && D.big ? D.big : null;
+	const BS = B ? B.S : 0, BART = B ? Int16Array.from(b64(B.art)) : null, BMASK = [];
+	if (B) { for (let k = 0; k < B.mask.length; k++) { if (B.mask[k] === "1") { BMASK.push(k); } } }
+	const BDIG = B ? B.digits.map((d) => ({ n: d.n, p: Float64Array.from(d.p) })) : [];
+	const BIG_MAX = 20, BIG_MARGIN = 10, BIG_DIG_MAX = 0.16, BIG_DIG_MARGIN = 0.04;
+	function bigSad(rgb, w, x, y, cap) {                              // mean |diff| over the spike mask at box corner (x, y)
+		const lim = cap * BMASK.length * 3;
+		let s = 0;
+		for (let j = 0; j < BMASK.length; j++) {
+			const k = BMASK[j], ty = (k / BS) | 0, tx = k - ty * BS, o = ((y + ty) * w + x + tx) * 3, r = k * 3;
+			s += Math.abs(rgb[o] - BART[r]) + Math.abs(rgb[o + 1] - BART[r + 1]) + Math.abs(rgb[o + 2] - BART[r + 2]);
+			if (s > lim) { return Infinity; }
+		}
+		return s / (BMASK.length * 3);
+	}
+	// rgb = Int16Array of a w x h region -> [left, top] of the large Glacial box, or null (every 2 px, then +-1 round the best; it must beat
+	// the best box elsewhere (more than 6 px away) by BIG_MARGIN)
+	function locateBig(rgb, w, h, dbg) {
+		if (!B || w < BS || h < BS) { return null; }
+		const res = [];
+		for (let y = 0; y + BS <= h; y += 2) { for (let x = 0; x + BS <= w; x += 2) { const s = bigSad(rgb, w, x, y, 60); if (s < 60) { res.push([s, x, y]); } } }
+		res.sort((a, b) => a[0] - b[0]);
+		if (!res.length) { if (dbg) { dbg.big = "none"; } return null; }
+		let best = res[0];
+		for (let dy = -1; dy <= 1; dy++) { for (let dx = -1; dx <= 1; dx++) { const x = res[0][1] + dx, y = res[0][2] + dy; if (x < 0 || y < 0 || x + BS > w || y + BS > h) { continue; } const s = bigSad(rgb, w, x, y, best[0]); if (s < best[0]) { best = [s, x, y]; } } }
+		const other = res.find((r) => Math.abs(r[1] - best[1]) > 6 || Math.abs(r[2] - best[2]) > 6);
+		if (dbg) { dbg.big = [best[0].toFixed(1), other ? other[0].toFixed(1) : "-"]; }
+		if (best[0] > BIG_MAX || (other && other[0] - best[0] < BIG_MARGIN)) { return null; }
+		return [best[1], best[2]];
+	}
+	function readDigitBig(rgb, w, h, x, y, dbg) {
+		const { x: DX, y: DY, w: DW, h: DH } = B.dig, p = new Float64Array(DW * DH), best = {};
+		for (let oy = -1; oy <= 1; oy++) {
+			for (let ox = -1; ox <= 1; ox++) {
+				const X = x + DX + ox, Y = y + DY + oy;
+				if (X < 0 || Y < 0 || X + DW > w || Y + DH > h) { continue; }
+				let lo = 1e9, hi = -1e9;
+				for (let j = 0; j < DH; j++) { for (let i = 0; i < DW; i++) { const o = ((Y + j) * w + X + i) * 3, v = (rgb[o] + rgb[o + 1] + rgb[o + 2]) / 3; p[j * DW + i] = v; if (v < lo) { lo = v; } if (v > hi) { hi = v; } } }
+				for (let k = 0; k < p.length; k++) { p[k] = (p[k] - lo) / Math.max(hi - lo, 1); }
+				for (const d of BDIG) {                                     // each count's best over the 9 places
+					let s = 0;
+					for (let k = 0; k < p.length; k++) { s += Math.abs(p[k] - d.p[k]); }
+					s /= p.length;
+					if (!(d.n in best) || s < best[d.n]) { best[d.n] = s; }
+				}
+			}
+		}
+		const ranked = Object.entries(best).sort((a, b) => a[1] - b[1]);
+		if (dbg) { dbg.dig = ranked.map(([n, s]) => n + ":" + s.toFixed(3)).join(" "); }
+		if (!ranked.length || ranked[0][1] > BIG_DIG_MAX || (ranked[1] && ranked[1][1] - ranked[0][1] < BIG_DIG_MARGIN)) { return null; }
+		return Number(ranked[0][0]);
+	}
+	// one look at a buff band (rgb, w x h): the Glacial count, 0 when the icon is not there, null when not sure. The large icons first (his
+	// client since 12-09; their search costs ~2 ms), then CRUOR's small-icon search (~22 ms, as in every build before) only when no large
+	// icon is there, so a small-icon client gets exactly the answers it got before.
+	function readBand(rgb, w, h, dbg) {
+		const ab = locateBig(rgb, w, h, dbg);
+		if (ab) { return readDigitBig(rgb, w, h, ab[0], ab[1], dbg); }
+		const at = locate(rgb, w, h);
+		return at ? readDigit(rgb, w, at[0], at[1]) : 0;
+	}
+	CR.stacksCore = { locate, readDigit, locateBig, readDigitBig, readBand, tsunamiNeed };
 	// live: the Glacial count inside the buff band buffs.js found. null = unknown (no band, a digit not learned); 0 = band seen, no icon
 	CR.Stacks = class {
 		constructor() { this.t = -1e9; this.glacial = null; this.rose = -1e9; }
@@ -82,8 +147,8 @@
 			if (!b || !ART || !CR.buffCore) { this.glacial = null; return null; }
 			const reg = CR.buffCore.region(cap, b.x, b.y, b.w, b.h);
 			if (!reg) { this.glacial = null; return null; }
-			const at = locate(reg, b.w, b.h), prev = this.glacial;
-			const g = at ? readDigit(reg, b.w, at[0], at[1]) : 0;
+			const prev = this.glacial;
+			const g = readBand(reg, b.w, b.h);                                 // 0.4.19: small icons (CRUOR's), then large ones
 			if (typeof g === "number" && typeof prev === "number" && g > prev) { this.rose = now; }
 			this.glacial = g;
 			return g;
