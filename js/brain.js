@@ -18,7 +18,7 @@
 	const CR = (window.CR = window.CR || {});
 	const OFFPLAN_S = 4.0;
 	const BASICS = ["magic_basic", "ranged_basic", "melee_basic"];
-	const STALE_N = 4, LATE_S = 3.0, SPEC_DROP = 20, SPEC_DUP_S = 3.0, SPEC_WAIT_S = 1.2, BUFF_DUP_S = 4.0;
+	const STALE_N = 4, LAP_TAIL = 4, LATE_S = 3.0, SPEC_DROP = 20, SPEC_DUP_S = 3.0, SPEC_WAIT_S = 1.2, BUFF_DUP_S = 4.0;
 
 	CR.Brain = class {
 		// slotOf(abilityId) -> { rect: [x, y, w, h], key, pic } or null : where that ability is on the player's own bars
@@ -67,12 +67,21 @@
 		stepReady(st) { return !(st.kind === "ab" && this.cooling && this.cooling(st.ab)); }
 		// the step to show first: the first not done whose ability is ready; all of them cooling = the first not done
 		targetJ() {
-			let first = -1;
+			let first = -1, left = 0;
 			for (let j = this.i; j < this.steps.length; j++) {
 				const st = this.steps[j];
 				if (this.isNote(st) || this.doneSet.has(j)) { continue; }
 				if (first < 0) { first = j; }
 				if (this.stepReady(st)) { return j; }
+				left++;
+			}
+			// 0.4.16 (his 12-09 dummy log: the gold sat on the lap's last step, Dragon Breath, through 15 -> 11 s of cooldown): when the few
+			// steps left in this lap are ALL on cooldown, they were cast already; the lap ends and the gold goes to the next lap's first
+			// ready step. Only at a lap's tail (LAP_TAIL steps or fewer): mid-lap, everything cooling for a moment is normal.
+			if (first >= 0 && left <= LAP_TAIL && this.loop && !this.tailing) {
+				for (let j = first; j < this.steps.length; j++) { if (!this.isNote(this.steps[j])) { this.doneSet.add(j); } }
+				this.tailing = true; this.settle(); const j = this.targetJ(); this.tailing = false;
+				return j;
 			}
 			return first;
 		}

@@ -212,7 +212,7 @@
 	// 0.4.10 (his 12-09 Revolution clips): while Predict runs its loop, which rotation abilities show a countdown number on their slot, every
 	// look. The loop then passes over a step on cooldown, and a number that APPEARS within 3 s of a press is that press (a cast the
 	// 0.3-0.9 s look missed). Two looks in a row with a number, after two without: one flickering look is not a press (as predict.js).
-	let coolRun = {}, coolQuiet = {}, loopAdr = null, loopAdrT = -1e9, adrHist = [], loopBuffs = null;
+	let coolRun = {}, coolQuiet = {}, coolLatch = {}, loopAdr = null, loopAdrT = -1e9, adrHist = [], loopBuffs = null;
 	function strictCooling(now) {
 		if (!reader.px || !CR.icons || !CR.icons.has()) { return; }
 		const px = (x, y) => reader.px(x, y), seen = new Set();
@@ -226,9 +226,12 @@
 			if (run === 2 && quiet >= 2) { brain.onCoolStart(now, s0.ab); }
 			coolRun[s0.ab] = run;
 			coolQuiet[s0.ab] = on ? (run === 1 ? quiet : 0) : Math.min(255, quiet + 1);
+			// 0.4.16 (his 12-09 dummy log: Dragon Breath 21, Combust 35 px of number on screen, yet not "on cooldown": the number read
+			// drops out for a look and the run started over): on cooldown from 2 looks with a number until 4 looks in a row without one
+			if (run >= 2) { coolLatch[s0.ab] = true; } else if (!on && coolQuiet[s0.ab] >= 4) { coolLatch[s0.ab] = false; }
 		}
 	}
-	const strictCool = (ab) => (coolRun[ab] || 0) >= 2;
+	const strictCool = (ab) => !!coolLatch[ab] || (coolRun[ab] || 0) >= 2;
 	// the predictor's state with its title in the player's language
 	function predictState() {
 		const now = CR.now();
