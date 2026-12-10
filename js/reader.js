@@ -50,9 +50,16 @@
 				const rx = cols[0][0], rw = cols[n - 1][1] - rx;
 				// 0.3.0: the capture takes each whole icon and 4 px round it (CRUOR's icon reader looks +-3 px round a slot); the brightness,
 				// white and colour above are still measured on the same part of each icon as before
-				const cx = Math.floor(b.x) - 4, cy = Math.floor(b.y) - 4;
-				const cw = Math.ceil(b.x + (n - 1) * b.pitch + S) + 4 - cx, ch = Math.ceil(b.y + S) + 4 - cy;
-				this.bars.push({ rx, ry: by0, rw, rh: by1 - by0, cols, first: this.slots.length, cx, cy, cw, ch });
+				const cx = Math.floor(b.x) - 4, cy0 = Math.floor(b.y) - 4, bot = Math.ceil(b.y + S) + 4;
+				const cw0 = Math.ceil(b.x + (n - 1) * b.pitch + S) + 4 - cx;
+				// 0.4.20: the same capture also takes the bar's SET number, which the game prints right of the 14th slot
+				// (CR.icons.barNumber looks at x + 14 pitch - 0.05 S .. + 0.75 S and from y - 0.15 S down), so reading it costs no
+				// capture of its own. With bigger icons that box starts above the 4 px margin: the rows are taken too (the review
+				// of 12-09: from 37 px icons on, a lone bar's number could never be read).
+				const cwT = Math.max(cw0, Math.ceil(b.x + 14 * b.pitch + 0.75 * S) + 1 - cx);
+				let cyT = Math.min(cy0, Math.round(b.y - 0.15 * S));
+				if (cyT < 0) { cyT = cy0; }
+				this.bars.push({ rx, ry: by0, rw, rh: by1 - by0, cols, first: this.slots.length, cx, cy: cy0, cy0, cyT, cw: cw0, cw0, cwT, ch: bot - cy0, bot });
 				for (let c = 0; c < n; c++) {
 					this.slots.push({ bar: bi, col: c, area: (cols[c][1] - cols[c][0]) * (by1 - by0) });
 					// 0.3.0 (the tester's replay of Felca's fight: 2 of 28 slots set, 15 of 46 sweeps seen): a slot with nothing set still counts
@@ -60,24 +67,48 @@
 					flags.push(any ? (b.watch && b.watch[c] ? (b.watch[c] === 2 ? 2 : 1) : 2) : 1);
 				}
 			});
-			// the one box that holds every bar's looked-at strip. Bars far apart make it too big to move in one piece: then one capture a bar.
-			this.box = null; this.one = false;
-			if (this.bars.length) {
-				const x0 = Math.min(...this.bars.map((b) => b.cx)), y0 = Math.min(...this.bars.map((b) => b.cy));
-				const x1 = Math.max(...this.bars.map((b) => b.cx + b.cw)), y1 = Math.max(...this.bars.map((b) => b.cy + b.ch));
-				this.box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-				this.one = this.box.w * this.box.h * 4 <= ONE_MAX;
-			}
+			this.tailWant = true; this.layout(true);
+			this.geo = JSON.stringify((bars || []).map((b) => [b.x, b.y, b.size, b.pitch, b.count | 0]));
 			this.watch = Uint8Array.from(flags);
 			this.known = new Uint8Array(this.slots.length);     // slots seen going dark in a sweep, or getting brighter: their lit look is known
 			this.samples = []; this.pending = null; this.last = null; this.lastSweep = -1e9; this.lastBusy = 0; this.times = [];
 			this.peak = new Float32Array(this.slots.length);      // the brightest each slot has been: "lit" is judged against it
+		}
+		// The one box that holds every bar's looked-at strip. Bars far apart make it too big to move in one piece: then one capture a bar.
+		// 0.4.20: tail = each bar's strip runs on to its set number. Never at the price of the one-capture look: where the wider box
+		// no longer fits one piece and the plain one does, the plain one is kept (the set numbers are then simply not read).
+		layout(tail) {
+			const mk = (t) => {
+				if (!this.bars.length) { return { box: null, one: false }; }
+				const w = (b) => (t ? b.cwT : b.cw0), top = (b) => (t ? b.cyT : b.cy0);
+				const x0 = Math.min(...this.bars.map((b) => b.cx)), y0 = Math.min(...this.bars.map(top));
+				const x1 = Math.max(...this.bars.map((b) => b.cx + w(b))), y1 = Math.max(...this.bars.map((b) => b.bot));
+				const box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+				return { box, one: box.w * box.h * 4 <= ONE_MAX };
+			};
+			let L = mk(!!tail);
+			if (tail && !L.one && mk(false).one) { tail = false; L = mk(false); }
+			this.tail = !!tail;
+			for (const b of this.bars) { b.cw = this.tail ? b.cwT : b.cw0; b.cy = this.tail ? b.cyT : b.cy0; b.ch = b.bot - b.cy; }
+			this.box = L.box; this.one = L.one;
+		}
+		// 0.4.20: are these the bars this reader looks at already (same places, sizes, slot counts)? Then which slots may name a press
+		// can change (setWatch) without the reader starting over: what it knows of the fight stays (the review of 12-09).
+		sameBars(bars) { return this.geo === JSON.stringify((bars || []).map((b) => [b.x, b.y, b.size, b.pitch, b.count | 0])); }
+		// the watch flags setBars would set for these bars (same rule), for setWatch
+		static flagsOf(bars) {
+			const any = (bars || []).some((b) => (b.watch || []).some(Boolean)), out = [];
+			(bars || []).forEach((b) => { const n = b.count | 0; if (!(b.size >= 12) || n < 1) { return; } for (let c = 0; c < n; c++) { out.push(any ? (b.watch && b.watch[c] ? (b.watch[c] === 2 ? 2 : 1) : 2) : 1); } });
+			return out;
 		}
 		// one look at the bars. Returns false when the game could not be seen. (t = the clock before the look; the look is stamped
 		// with the clock AFTER its capture, which is when those pixels were on screen.)
 		sample(t) {
 			const n = this.slots.length;
 			if (!n) { return false; }
+			// 0.4.20: the set-number strips are read only while they lie inside the game window (a bar docked at its right edge)
+			const gw = CR.A && CR.A.size ? CR.A.size().w : 0, fits = !(gw > 0) || this.bars.every((b) => b.cx + b.cwT <= gw);
+			if (fits !== this.tailWant) { this.tailWant = fits; this.layout(fits); }
 			const c0 = clock();
 			const lum = new Float32Array(n), white = new Int16Array(n);
 			// 0.3.0: each slot's colour (the mean of its bright pixels, r + g + b > COLOUR_MIN): the combat style, read like CRUOR's bar style
@@ -121,9 +152,18 @@
 			let top = 0;
 			for (let i = 0; i < n; i++) { if (lum[i] > top) { top = lum[i]; } }
 			this.black = top < FLOOR ? this.black + 1 : 0;      // reads in a row with every slot near black
+			this.pix = pix;                                     // the newest look's pictures, for px()
+			// 0.4.20 (the review of 12-09): a bar shows ANOTHER SET on this very look (this.changing, set by ui.js: barsets.js sees
+			// another set number on the picture than the one in force, for the first time). The icons are other icons now, so nothing
+			// of the looks before may be compared with this one: it read as a press, and a press made a moment earlier was named by a
+			// slot of the other set. A press still waiting for its name is settled with what was seen before; the fight's own clock
+			// (lastSweep, lastBusy) stays.
+			if (this.changing && this.samples.length && this.changing()) {
+				this.finishPending(t, true);
+				this.samples = []; this.known.fill(0); this.peak.fill(0);
+			}
 			const prev = this.samples.length ? this.samples[this.samples.length - 1] : null;
 			this.samples.push({ t, lum, white, col, coln });
-			this.pix = pix;                                     // the newest look's pictures, for px()
 			while (this.samples.length && t - this.samples[0].t > KEEP) { this.samples.shift(); }
 			// A sweep = the lit ability icons go dark TOGETHER. Counting slots (not their middle value) keeps it working when most
 			// abilities are already cooling. Only slots that hold an ability are counted: items never darken and would hide a sweep.

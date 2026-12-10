@@ -166,6 +166,9 @@
 		const fam = (x) => (CR.family ? CR.family(x) : x);
 		if (fam(id) === "tsunami") { const g = ctx && typeof ctx.glacial === "number" ? Math.max(0, Math.min(5, ctx.glacial)) : 0; return Math.max(40, 100 - 12 * g); }
 		const fix = NEED_FIX[style] || {};
+		// 0.4.20: the two special attacks cost what the account's own gear makes them cost (store.js "gear"; his: 45 and 35, the
+		// numbers of NEED_FIX, which stand wherever no account is loaded)
+		if (style === "magic" && (id === "wspec" || id === "eof")) { const g = CR.store && CR.store.gear; if (g && typeof g[id] === "number") { return g[id]; } }
 		if (Object.prototype.hasOwnProperty.call(fix, id)) { return fix[id]; }
 		const inList = (lst) => { for (const e of lst || []) { const eid = idOf(e[0]); if (eid === id || fam(eid) === fam(id)) { return Number(e[1]) || 0; } } return null; };
 		let n = inList(PRIORITY[style]);
@@ -217,6 +220,7 @@
 	// 0.4.1: the abilities Glacies has no picture of (ui.js asks for them by hand in My bars): their names come only from the player's hand
 	// tags and can never be read back from the screen
 	const NO_PICTURE = new Set(["wspec", "eof", "natural_instinct", "runic_charge"]);
+	CR.NO_PICTURE = NO_PICTURE;                             // (for tools and tests; the app itself asks CR.icons.canName)
 	// 0.4.6 (his Felca login 12-08 16:49 at 9.5 % adrenaline: Wild Magic, Asphyxiate, Tsunami, Sunshine and Omnipower sat greyed, read 13.9 to
 	// 30.7 against an empty slot's 12.6, and lost their names 20 s after the page loaded; each then had to be read by picture again the
 	// first time it lit): thresholds ("enhanced") and ultimates grey out whenever the bar cannot pay them, after every login and out of
@@ -277,7 +281,11 @@
 			this.setBars([]);
 		}
 		// bars as stored ({ x, y, size, pitch, slots: [{ ab, key, pic }] }), in the reader's slot order
-		setBars(bars, auto) {
+		// (0.4.20: main = which bar is the style bar, when the caller knows it from the player's own tags. Without it: the bar with
+		// the most combat abilities among the names given, as before. The review of 12-10: a planner started while the style bar
+		// showed a set with nothing combat on it picked another bar, for good.)
+		setBars(bars, auto, main) {
+			this.hotBars = null;
 			this.bars = bars || []; this.slots = [];
 			this.bars.forEach((b, bi) => b.slots.forEach((s, c) => this.slots.push({ bar: bi, col: c, ab: s.ab || null, key: s.key || "", pic: s.pic || null, rect: CR.slotRect(b, c) })));
 			this.peak = new Float32Array(this.slots.length); this.wpk = new Int16Array(this.slots.length);
@@ -293,6 +301,7 @@
 			// the style bar = the marked bar with the most combat abilities (CRUOR's row 2, weapon-linked on his PC); its contents per style
 			let best = this.bars.length ? 0 : -1, bestN = 0;              // none set (bars found on screen, not recognised yet): the first
 			this.bars.forEach((b, bi) => { const n = b.slots.filter((s) => { const a = s.ab && CR.ability(s.ab); return a && PRIORITY[a.style]; }).length; if (n > bestN) { bestN = n; best = bi; } });
+			if (Number.isInteger(main) && main >= 0 && main < this.bars.length) { best = main; }
 			this.main = best;
 			this.maps = [];
 			this.style = null; this.flips = 0; this.flipT = null;
@@ -503,6 +512,88 @@
 				this.disagree = 0; this.roundReads = [];
 			}
 		}
+		// ---- 0.4.20: a bar changes its SET (barsets.js, ui.js) ----
+		// The review of 12-09: starting over (setBars) on every set change left the card on "standing by" until the next press, with
+		// the buffs and cooldowns it had counted gone. So one bar's slots take their new names IN PLACE (slots = [{ ab, key, pic }]),
+		// like flip() does for a change of style: when a press was last seen, the buffs, the cooldowns, what was pressed all stay.
+		// auto = what the icon reader settled on this bar per style (ui.js autoFor); nothing for a bar on a set that is not its own.
+		renameBar(bi, slots, auto) {
+			if (!this.bars[bi] || !Array.isArray(slots)) { return false; }
+			const rd = this.reader, s = rd && rd.samples && rd.samples.length ? rd.samples[rd.samples.length - 1] : null, live = !!s && s.lum.length === this.slots.length;
+			const own = this.bars[bi].slots.map((_x, c) => { const x = slots[c]; return { ab: (x && x.ab) || null, key: (x && x.key) || "", pic: (x && x.pic) || null }; });
+			// (a list of its own: the one handed to setBars is the caller's, often the player's marked bars themselves)
+			this.bars = this.bars.slice(); this.bars[bi] = Object.assign({}, this.bars[bi], { slots: own });
+			const am = auto && typeof auto === "object" ? auto : {};
+			let abs = own.map((x) => x.ab), restyle = false;
+			if (bi === this.main) {
+				// the style bar: these names are what it holds in their own style now (with what the reader settled for this very
+				// set). What it holds in its OTHER styles stays known, so a flip of style finds its names at once, as it always did
+				// (the review of 12-10: without that every flip read the whole bar again and sat on half its names meanwhile).
+				const st = this.majority(abs), gone = st || this.style;
+				const kept = this.maps.filter((x) => x.style !== gone);
+				this.maps = [];
+				if (st) { this.maps.push({ style: st, sig: null, abs: abs.map((x, c) => (am[st] && am[st][c]) || x) }); }
+				for (const [ost, oabs] of Object.entries(am)) { if (ost !== st && PRIORITY[ost] && Array.isArray(oabs) && oabs.some(Boolean)) { this.maps.push({ style: ost, sig: null, abs: oabs.slice() }); } }
+				for (const x of kept) { if (!this.maps.some((y) => y.style === x.style)) { this.maps.push(x); } }
+				const m = st ? this.maps.find((x) => x.style === st) : null;
+				if (m) { abs = m.abs; }
+				// another style by its names: read by the icons' colours on the next look, as at a start (flip() then finds its map)
+				if (st && st !== this.style) { this.style = null; restyle = true; }
+				this.sig = null;
+			} else if (Array.isArray(am._)) { abs = abs.map((x, c) => am._[c] || x); }
+			// ONLY WHAT REALLY CHANGES STARTS OVER (12-09 late, found by running the planner against 0.4.19 on his ranged frame: the
+			// gold was Natural Instinct here and Deadshot there). A change of style is read by flip() on its own look; a third of a
+			// second later, when the set's number had been read twice, the SAME names came in again through this function, and it
+			// let go of the gold a second time. The gold is held until it is cast: 0.4.19 held it. So:
+			//   a slot that keeps its name is the same icon as before: nothing of it is touched;
+			//   a slot with no name that gets one is a name learned (as nameSlot below): the gold stays;
+			//   a slot whose name changes or goes holds another icon now: it starts over. The gold is an ABILITY, not a slot: it
+			//   stays the gold while the bars still hold that ability, in whatever slot, and the style is the same (his rule: the
+			//   gold stays on the best option until it is cast; measured on his magic film with a swap to the same abilities in
+			//   other slots: before this, the gold was the one of the run without the swap on 6 of 218 looks).
+			let changed = restyle, added = false;
+			this.slots.forEach((sl, i) => {
+				if (sl.bar !== bi) { return; }
+				const nw = abs[sl.col] || null;
+				sl.key = own[sl.col] ? own[sl.col].key : ""; sl.pic = own[sl.col] ? own[sl.col].pic : null;
+				if (nw === sl.ab) { return; }
+				if (sl.ab) { changed = true; } else { added = true; }
+				sl.ab = nw;
+				this.pend.delete(i); this.guess.delete(i);
+				// another icon sits there now: its brightest starts from what it shows (= flip()); a number already on it is no new press
+				this.peak[i] = live ? s.lum[i] : 0; this.wpk[i] = live ? s.white[i] : 0;
+				this.patchPk[i] = 0; this.prevCool[i] = 0; this.quietN[i] = 0;
+				// a slot that comes with a name is no empty slot (a cooling icon is dark: the 20 s empty-slot rule must not take its name)
+				this.maxLum[i] = sl.ab ? Math.max(this.maxLum[i], 2 * FLOOR) : (live ? s.lum[i] : 0);
+			});
+			if (changed) {
+				const keep = !restyle && !!this.sticky && this.slotFor(idOf(this.sticky.name)) >= 0;
+				if (!keep) { this.sticky = null; }
+				this.last = null; this.cand = null;                                // (what was drawn last points at the old slots)
+			}
+			// (the picture a naming round reads from was taken before these names: it is not read on)
+			if (changed || added) { this.snap = null; this.job = null; }
+			return changed || added;
+		}
+		// one slot of such a bar was named by barsets.js (an arriving bar is read over a few looks; an icon dimmed a moment ago)
+		nameSlot(bi, col, id) {
+			const i = this.slots.findIndex((x) => x.bar === bi && x.col === col), sl = i >= 0 ? this.slots[i] : null;
+			if (!sl || !id || sl.ab === id) { return false; }
+			sl.ab = id; this.peak[i] = 0; this.patchPk[i] = 0; this.prevCool[i] = 0; this.quietN[i] = 0;
+			this.maxLum[i] = Math.max(this.maxLum[i], 2 * FLOOR);
+			this.pend.delete(i); this.guess.delete(i);
+			if (bi === this.main) {
+				// into the map of the style the bar shows (made here when these are its first names), never into another style's
+				const own = this.slots.filter((x) => x.bar === bi).sort((a, b) => a.col - b.col).map((x) => x.ab || null), stl = this.style || this.majority(own);
+				let m = stl ? this.maps.find((x) => x.style === stl) : null;
+				if (!m && stl) { m = { style: stl, sig: null, abs: own.slice() }; this.maps.push(m); }
+				if (m) { m.abs[col] = id; }
+			}
+			return true;
+		}
+		// no picture of the bars is taken (or read on) for naming before `until`: a bar is changing its set on this very look, and
+		// its icons would be named under the set that is going
+		holdReads(until) { this.snap = null; this.job = null; if (!(this.snapT > until)) { this.snapT = until; } }
 		rank(i) { return this.pend.has(i) ? 0 : (this.slots[i].ab ? 2 : 1); }
 		// = Recognizer.observe's per-slot rule (cruor_icons.py:337-365) on one slot's read (id = the name read, or null), applied as soon
 		// as that slot of the round is read
@@ -627,10 +718,14 @@
 				// pressed again): a slot whose countdown number APPEARS within 3 s after a press is that press confirmed, even when the reader's
 				// 0.3-0.9 s look missed it (a channel shows it late, a slow look misses the window)
 				// (a number seen on 2 looks in a row, after at least 2 looks without one: one flickering look is not a press)
-				const run = cool[i] ? (this.prevCool[i] >= 128 ? 129 : Math.min(127, (this.prevCool[i] & 127) + 1)) : 0;
-				const quiet = this.quietN ? this.quietN[i] : 0;
+				// 0.4.20 (the review of 12-10): on a bar that is changing its set right now (hotBars, set by ui.js on every look) a
+				// countdown is not read under the names in force: they are the other set's, and a number there was booked as a cast
+				// that was never made. Its counts start over, so a number already on a slot when the names arrive is no new press.
+				const hot = !!(this.hotBars && this.hotBars.length && this.hotBars.includes(sl.bar));
+				const run = hot ? 0 : (cool[i] ? (this.prevCool[i] >= 128 ? 129 : Math.min(127, (this.prevCool[i] & 127) + 1)) : 0);
+				const quiet = hot ? 0 : (this.quietN ? this.quietN[i] : 0);
 				if (this.looksN > 2 && run === 2 && quiet >= 2 && sl.ab && ls > 0 && now - ls <= 3.0 && (this.seen[sl.ab] || -1e9) < ls - 0.2) { this.confirm(ls, sl.ab); }
-				if (this.quietN) { this.quietN[i] = cool[i] ? (run === 1 ? this.quietN[i] : 0) : Math.min(255, quiet + 1); }
+				if (this.quietN) { this.quietN[i] = hot ? 0 : (cool[i] ? (run === 1 ? this.quietN[i] : 0) : Math.min(255, quiet + 1)); }
 				this.prevCool[i] = run;
 			}
 			return { lit, cool, t: s.t };
@@ -682,6 +777,11 @@
 				return null;
 			}
 			this.opener = null;
+			// 0.4.20: while a bar is changing its set (ui.js hotBars: another number on this very picture, or one seen and not yet
+			// read twice) the names in force on it are the other set's, and so is what is lit or cooling under them. Nothing is
+			// DECIDED from that: the last answer stands for these looks (ui.js holds its outlines on that bar back meanwhile).
+			// Not on the look of a change of style: flip() has just read that bar anew, and its answer is what stands after.
+			if (this.hotBars && this.hotBars.length && this.last && this.flipT !== now) { return this.last; }
 			const ls = reader.lastSweep > -1e8 ? reader.lastSweep : 0;
 			const chanEnd = this.chan && this.chan.end > now ? this.chan.end : 0;
 			const tg = Math.max(this.ticks.gcdEnd(now, ls), chanEnd);

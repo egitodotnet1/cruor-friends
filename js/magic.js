@@ -24,6 +24,8 @@
 		greater_deaths_swiftness: FULL, deadshot: 60, snap_shot: 25, rapid_fire: 25,
 		berserk: FULL, meteor_strike: 60, overpower: 60, hurricane: 25, greater_flurry: 25, assault: 25,
 	};
+	// 0.4.20: the two special attacks on magic cost what the account's gear makes them cost (store.js "gear"; his numbers above)
+	const gearNeed = (id) => { const g = CR.store && CR.store.gear; return g && typeof g[id] === "number" ? g[id] : NEED[id]; };
 	const SPENDERS = ["greater_sunshine", "tsunami", "wspec", "asphyxiate", "wild_magic", "omnipower", "eof", "natural_instinct"];
 	const BUILDERS = ["greater_concentrated_blast", "dragon_breath", "combust", "greater_sonic_wave", "impact", "greater_chain", "magic_basic"];
 	const MAGIC_DOTS = ["combust", "corruption_blast"];
@@ -98,7 +100,7 @@
 			if (has(s, "tsunami") && adr >= tsunamiNeed && !on(s, "tsunamiCrit")) {
 				return withRc(Object.assign(out, { pick: "tsunami", why: "W4", hint: "Sun: Tsunami crit-adren" }));
 			}
-			if (has(s, "wspec") && adr >= NEED.wspec && !on(s, "instability")) {
+			if (has(s, "wspec") && adr >= gearNeed("wspec") && !on(s, "instability")) {
 				return withRc(Object.assign(out, { pick: "wspec", why: "W4", hint: "Sun: FSoA Instability" }));
 			}
 			// W_BUILD (inside Sunshine): right after Sunshine cast, build cleanly to Tsunami (do not drain adren on thresholds/EoF before Tsunami).
@@ -123,7 +125,7 @@
 			if ((s.gconcLast || on(s, "might")) && has(s, "wild_magic") && adr >= NEED.wild_magic) {
 				return withRc(Object.assign(out, { pick: "wild_magic", why: "W5", hint: "Sun: Boosted Wild Magic" }));
 			}
-			if ((s.gconcLast || on(s, "might")) && has(s, "eof") && adr >= NEED.eof && (on(s, "tsunamiCrit") || on(s, "instability") || adr >= 60)) {
+			if ((s.gconcLast || on(s, "might")) && has(s, "eof") && adr >= gearNeed("eof") && (on(s, "tsunamiCrit") || on(s, "instability") || adr >= 60)) {
 				return withRc(Object.assign(out, { pick: "eof", why: "W5", hint: "Sun: Boosted Legatus EoF" }));
 			}
 			// Tumeken's Resplendence priority: push Asphyxiate early after Sun + Tsunami + FSoA spec to trigger 9s Channelled Might
@@ -136,7 +138,7 @@
 			if (has(s, "wild_magic") && adr >= NEED.wild_magic) {
 				return withRc(Object.assign(out, { pick: "wild_magic", why: "W4", hint: "Sun: Wild Magic" }));
 			}
-			if (has(s, "eof") && adr >= NEED.eof) {
+			if (has(s, "eof") && adr >= gearNeed("eof")) {
 				return withRc(Object.assign(out, { pick: "eof", why: "W4", hint: "Sun: Legatus EoF" }));
 			}
 		}
@@ -167,7 +169,7 @@
 		if (!inSun && soon.length) {
 			const t = Math.min(...soon), gain = GAIN * (inNi ? 2 : 1) * Math.floor(t / GCD);
 			for (const id of SPENDERS) {
-				const need = id === "tsunami" ? tsunamiNeed : (NEED[id] || 0);
+				const need = id === "tsunami" ? tsunamiNeed : ((id === "wspec" || id === "eof" ? gearNeed(id) : NEED[id]) || 0);
 				if (adr - need + gain < FULL && !out.exclude.includes(id)) { out.exclude.push(id); }
 			}
 			if (!out.why) { out.why = "W3"; }

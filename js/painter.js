@@ -22,7 +22,9 @@
 	const look = () => CR.store.data.look;
 	// game-window pixels -> overlay pixels. Alt1 placed overlays 1:1 on his PC (devicePixelRatio 1 in every recording); the ratio is
 	// read on every draw, and the Look tab can force another scale if a friend's marks land scaled.
-	const K = () => { const o = Number(look().overlayScale) || 0; return o > 0 ? 100 / o : 1 / (window.devicePixelRatio > 0 ? window.devicePixelRatio : 1); };
+	// 0.4.20: Glacies' own host draws its overlay in the game's own pixels and says so (alt1.overlayInGamePixels): no scaling there.
+	// Alt1 draws in Windows' scaled units, hence the division by the screen's scale; a scale picked by hand (Look) still wins.
+	const K = () => { const o = Number(look().overlayScale) || 0; return o > 0 ? 100 / o : (window.alt1 && window.alt1.overlayInGamePixels === true ? 1 : 1 / (window.devicePixelRatio > 0 ? window.devicePixelRatio : 1)); };
 	P.scale = K;
 
 	let state = null, drawTimer = null, lastKey = "", lastDrawAt = 0;

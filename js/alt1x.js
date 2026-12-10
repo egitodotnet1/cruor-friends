@@ -18,10 +18,18 @@
 	A.interval = () => Math.max(0, (A.has() && Number(alt1.captureInterval)) || 0);       // Alt1's advised pause between captures, ms
 	A.identify = () => { if (A.has()) { try { alt1.identifyAppUrl("./appconfig.json"); } catch (e) { /* not fatal */ } } };
 
+	// 0.4.20: Glacies' own host hands the pixels over as bytes (alt1.getRegionBytes -> a Uint8Array, B G R A per pixel), so nothing
+	// is turned into base64 text and back on the way. Alt1 itself has no such call: there everything below is as it always was.
+	const hasBytes = () => typeof alt1.getRegionBytes === "function";
+	const bytesToBin = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 32768) { s += String.fromCharCode.apply(null, u8.subarray(i, i + 32768)); } return s; };
 	// One region of the game window as raw bytes (B, G, R, A per pixel, row after row) in a binary string: the reader's fast path.
 	A.regionRaw = function (x, y, w, h) {
 		if (!A.canPixel() || w <= 0 || h <= 0) { return null; }
 		try {
+			if (hasBytes()) {
+				const u8 = alt1.getRegionBytes(x | 0, y | 0, w | 0, h | 0);
+				return u8 && u8.length >= w * h * 4 ? bytesToBin(u8.length === w * h * 4 ? u8 : u8.subarray(0, w * h * 4)) : null;
+			}
 			const s = alt1.getRegion(x | 0, y | 0, w | 0, h | 0);
 			if (!s) { return null; }
 			const bin = atob(s);
@@ -43,6 +51,12 @@
 			}
 		};
 		try {
+			if (hasBytes()) {                                             // the own host: any size in one piece, straight into the picture
+				const u8 = alt1.getRegionBytes(x, y, w, h);
+				if (!u8 || u8.length < w * h * 4) { return null; }
+				for (let i = 0, end = w * h * 4; i < end; i += 4) { out[i] = u8[i + 2]; out[i + 1] = u8[i + 1]; out[i + 2] = u8[i]; out[i + 3] = 255; }
+				return img;
+			}
 			if (w * h * 4 <= MAXT) {
 				const bin = A.regionRaw(x, y, w, h);
 				if (!bin) { return null; }

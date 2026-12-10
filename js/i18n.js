@@ -3,7 +3,7 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.4.19";
+	CR.VERSION = "0.4.20";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",
@@ -13,6 +13,12 @@
 		"Predict ON": "Previsão LIGADA", "Predict OFF": "Previsão DESLIGADA",
 		"loop": "em loop", "Back to step 1": "De volta ao passo 1", "Predict runs": "A previsão usa", "auto: the endgame loop on magic, else best next ability": "auto: o loop endgame na magia, senão a melhor próxima habilidade",
 		"best next ability (planner)": "melhor próxima habilidade (planejador)",
+		"bar set {0}: {1} of {2} slots read by their pictures": "barra de ação {0}: {1} de {2} espaços lidos pelas imagens", "this is bar set {0}": "esta é a barra de ação {0}",
+		"Bar sets": "Barras de ação",
+		"The abilities you set in My bars belong to the bar set you marked them on (the number at the bar's right end). When a bar shows another set, Glacies reads that set's abilities from their pictures and remembers them, with nothing to click. The first time on a new set, give it a second out of combat: an icon on cooldown cannot always be read. An ability set by hand that has no picture (a weapon's special, the necklace's special) is only known on its own set.":
+			"As habilidades que você definiu em Minhas barras pertencem à barra de ação em que foram marcadas (o número na ponta direita da barra). Quando uma barra mostra outro número, o Glacies lê as habilidades dela pelas imagens e as guarda, sem nenhum clique. Na primeira vez numa barra nova, dê um segundo fora de combate: um ícone em recarga nem sempre pode ser lido. Uma habilidade definida à mão que não tem imagem (o especial de uma arma, o especial do colar) só é conhecida na própria barra.",
+		"magic: my weapon special costs": "magia: o especial da minha arma custa", "% adrenaline; my necklace (EoF) special": "% de adrenalina; o especial do meu colar (EoF)",
+		"The FSoA special costs 50, or 45 with a ring of vigour. Kept for this account only.": "O especial do FSoA custa 50, ou 45 com um ring of vigour. Guardado só para esta conta.",
 		"Hotkey: Alt+1 with the mouse over one of your marked bars switches predict on or off.":
 			"Atalho: Alt+1 com o mouse sobre uma das suas barras marcadas liga ou desliga a previsão.",
 		"predict: cannot find your action bar on screen (is it hidden or covered?)": "previsão: não encontro sua barra de ação na tela (está escondida ou coberta?)",

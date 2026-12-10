@@ -39,10 +39,12 @@
 		for (const k of Object.keys(f.combos)) { if (!f.order.includes(k)) { f.order.push(k); } }
 		if (Array.isArray(d.bars)) {
 			f.bars = d.bars.filter((b) => isObj(b) && Number.isFinite(b.x) && Number.isFinite(b.y) && b.size >= 12 && b.size <= 200 && b.pitch >= 8 && b.pitch <= 400
-				&& Array.isArray(b.slots) && b.slots.length >= 1 && b.slots.length <= 40).slice(0, 12).map((b) => ({
+				&& Array.isArray(b.slots) && b.slots.length >= 1 && b.slots.length <= 40).slice(0, 12).map((b) => Object.assign({
 				name: str(b.name, 60) || "Bar", x: b.x, y: Math.round(b.y), size: Math.round(b.size), pitch: b.pitch,
 				slots: b.slots.map((t) => ({ ab: isObj(t) && typeof t.ab === "string" ? t.ab.slice(0, 80) : null, key: isObj(t) ? str(t.key, 8) : "",
-					pic: isObj(t) && typeof t.pic === "string" && t.pic.startsWith("data:image/png;base64,") && t.pic.length < 60000 ? t.pic : null })) }));
+					pic: isObj(t) && typeof t.pic === "string" && t.pic.startsWith("data:image/png;base64,") && t.pic.length < 60000 ? t.pic : null })) },
+				// 0.4.20: the bar SET (1-15) these tags were made on, once Glacies has learned it (barsets.js); absent = not known yet
+				Number.isInteger(b.set) && b.set >= 1 && b.set <= 15 ? { set: b.set } : {}));
 		}
 		if (Array.isArray(d.custom)) {
 			f.custom = d.custom.filter((c) => isObj(c) && typeof c.en === "string" && CR.norm(c.en)).slice(0, 300).map((c) => ({ id: "c_" + CR.norm(c.en), en: c.en.slice(0, 60) }));
@@ -98,7 +100,8 @@
 		if (any) { out.backup = { key: `cruor.friends.backup.${version}.${date}`, value: JSON.stringify({ when: date, version, v1: raw.v1, auto: raw.auto, client: raw.client }) }; }
 		let v1 = null;
 		try { v1 = raw.v1 ? JSON.parse(raw.v1) : null; } catch (e) { v1 = null; }
-		out.keys["cruor.friends.p.p1"] = JSON.stringify({ bars: v1 && Array.isArray(v1.bars) ? v1.bars : [] });
+		// (0.4.20: a first start with nothing kept at all is a new player: the game's plain special-attack costs, see "gear" below)
+		out.keys["cruor.friends.p.p1"] = JSON.stringify(any ? { bars: v1 && Array.isArray(v1.bars) ? v1.bars : [] } : { bars: [], gear: { wspec: 50, eof: 35 } });
 		if (raw.client) { out.keys["cruor.friends.client.p1"] = raw.client; }
 		let auto = null;
 		try { auto = raw.auto ? JSON.parse(raw.auto) : null; } catch (e) { auto = null; }
@@ -150,9 +153,17 @@
 		store.profileId = p.list.some((x) => x.id === picked) ? picked : (p.list.some((x) => x.id === p.last) ? p.last : p.list[0].id);
 		store.profilePicked = !!(picked && p.list.some((x) => x.id === picked));
 	}
+	// 0.4.20 (his rule 12-09: "another player in another pc running the plugin can get the same benefits as us"): what an account's
+	// GEAR decides is kept with the account: the adrenaline its two special attacks cost on magic. A profile kept before 0.4.20 holds
+	// none, so his own numbers stay in force there (the FSoA special 45 with a ring of vigour, the Legatus special in the necklace 35).
+	// A profile made from now on starts at the game's plain costs and its player sets their own (Play > Predict).
+	const GEAR_OLD = { wspec: 45, eof: 35 }, GEAR_NEW = { wspec: 50, eof: 35 };
+	const cleanGear = (g, def) => { const num = (x, d) => (Number.isFinite(x) && x >= 0 && x <= 100 ? Math.round(x) : d); return { wspec: num(g && g.wspec, def.wspec), eof: num(g && g.eof, def.eof) }; };
+	store.gear = Object.assign({}, GEAR_OLD);
 	function loadProfileBars() {
 		const pd = readJSON(store.profileKey("p"));
 		store.data.bars = cleanBars(pd && Array.isArray(pd.bars) ? pd.bars : []);
+		store.gear = cleanGear(pd && isObj(pd.gear) ? pd.gear : null, GEAR_OLD);
 	}
 	store.pickProfile = function (id) {
 		if (!store.profiles.list.some((x) => x.id === id)) { return false; }
@@ -167,7 +178,7 @@
 		if (!n) { return null; }
 		const id = newId();
 		store.profiles.list.push({ id, name: n }); writeJSON(PKEY, store.profiles);
-		writeJSON(store.profileKey("p", id), { bars: [] });
+		writeJSON(store.profileKey("p", id), { bars: [], gear: GEAR_NEW });
 		return id;
 	};
 	store.renameProfile = function (id, name) {
@@ -179,7 +190,7 @@
 	store.deleteProfile = function (id) {
 		if (store.profiles.list.length < 2 || !store.profiles.list.some((x) => x.id === id)) { return false; }
 		store.profiles.list = store.profiles.list.filter((x) => x.id !== id);
-		for (const w of ["p", "auto", "client"]) { try { ls().removeItem(store.profileKey(w, id)); } catch (e) { /* gone */ } }
+		for (const w of ["p", "auto", "client", "sets"]) { try { ls().removeItem(store.profileKey(w, id)); } catch (e) { /* gone */ } }
 		if (store.profiles.last === id) { store.profiles.last = store.profiles.list[0].id; }
 		writeJSON(PKEY, store.profiles);
 		if (store.profileId === id) { store.pickProfile(store.profiles.list[0].id); }
@@ -200,18 +211,20 @@
 	store.save = function () {
 		try {
 			window.localStorage.setItem(KEY, JSON.stringify(Object.assign({}, store.data, { bars: store.legacyBars || [] })));
-			window.localStorage.setItem(store.profileKey("p"), JSON.stringify({ bars: store.data.bars }));
+			window.localStorage.setItem(store.profileKey("p"), JSON.stringify({ bars: store.data.bars, gear: store.gear }));
 			store.ok = true;
 		} catch (e) { store.ok = false; }
 		return store.ok;
 	};
 	store.reset = function () { store.data = fresh(); store.save(); CR.rebuildLookup(); };
 	// everything as one text, to move it to another PC or keep a copy
-	store.exportAll = () => JSON.stringify(store.data);
+	// (0.4.20: with the account's gear numbers, so a copy moved to another PC keeps them: the review)
+	store.exportAll = () => JSON.stringify(Object.assign({}, store.data, { gear: store.gear }));
 	store.importAll = function (text) {
 		const d = JSON.parse(text);
 		if (!isObj(d) || d.v !== 1 || !isObj(d.combos)) { throw new Error("not a Cruor backup"); }
 		store.data = sane(d);
+		if (isObj(d.gear)) { store.gear = cleanGear(d.gear, store.gear); }
 		store.save(); CR.rebuildLookup();
 	};
 
@@ -306,16 +319,21 @@
 	// ---- bars --------------------------------------------------------------------------------------------------------------------------
 	CR.slotRect = (b, c) => [Math.round(b.x + c * b.pitch), Math.round(b.y), b.size, b.size];
 	// where an ability is on the player's bars; a base ability answers for its greater version and the other way round
-	CR.slotOf = function (id) {
+	// 0.4.20: a bar that shows another SET than the one its tags were made on (store.away[bar index] = { set, abs }, kept by ui.js from
+	// barsets.js): its slots hold what the icon reader named there. A slot's key stays (keys belong to the slot's place on the bar),
+	// its own picture does not. marked = true asks for the marked tags whatever the screen shows.
+	store.away = null;
+	CR.slotOf = function (id, marked) {
 		let fam = null;
 		const f = CR.family(id);
-		for (const b of store.data.bars) {
+		for (let bi = 0; bi < store.data.bars.length; bi++) {
+			const b = store.data.bars[bi], aw = !marked && store.away ? store.away[bi] : null;
 			for (let c = 0; c < b.slots.length; c++) {
-				const s = b.slots[c];
-				if (!s.ab) { continue; }
-				const hit = { rect: CR.slotRect(b, c), key: s.key || "", pic: s.pic || null };
-				if (s.ab === id) { return hit; }
-				if (!fam && CR.family(s.ab) === f) { fam = hit; }
+				const s = b.slots[c], ab = aw ? aw.abs[c] : s.ab;
+				if (!ab) { continue; }
+				const hit = { rect: CR.slotRect(b, c), key: s.key || "", pic: aw ? null : s.pic || null };
+				if (ab === id) { return hit; }
+				if (!fam && CR.family(ab) === f) { fam = hit; }
 			}
 		}
 		return fam;
@@ -328,7 +346,9 @@
 		}
 		return null;
 	};
-	store.readerBars = () => store.data.bars.map((b) => ({ x: b.x, y: b.y, size: b.size, pitch: b.pitch, count: b.slots.length, watch: b.slots.map((s) => (!s.ab ? 0 : (s.ab === "wspec" || s.ab === "eof" ? 2 : 1))) }));   // 2 = a special: it darkens, but shows no number
-	store.abilityAt = (bar, col) => { const b = store.data.bars[bar]; return b && b.slots[col] ? b.slots[col].ab || null : null; };
+	// (0.4.20: on a bar that shows another set, a slot with no name yet may still be the one pressed. It counts as "may show the
+	// number" (1), so that press is seen as "an ability not known" and not booked to the next slot that shows a number: the review.)
+	store.readerBars = () => store.data.bars.map((b, bi) => { const aw = store.away ? store.away[bi] : null; return { x: b.x, y: b.y, size: b.size, pitch: b.pitch, count: b.slots.length, watch: b.slots.map((s, c) => { const ab = aw ? aw.abs[c] : s.ab; return !ab ? (aw ? 1 : 0) : (ab === "wspec" || ab === "eof" ? 2 : 1); }) }; });   // 2 = a special: it darkens, but shows no number
+	store.abilityAt = (bar, col) => { const b = store.data.bars[bar], aw = store.away ? store.away[bar] : null; return b && b.slots[col] ? (aw ? aw.abs[col] : b.slots[col].ab) || null : null; };
 	store.lang = () => store.data.look.lang || (/^pt/i.test((window.navigator && navigator.language) || "") ? "pt" : "en");
 })();

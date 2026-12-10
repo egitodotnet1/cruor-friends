@@ -41,7 +41,19 @@
 	// 0.3.0: the action bar as the screen shows it. hud = what hud.js found; liveBars = the bars predict reads when the marked ones do not
 	// match the screen (another account's interface, a moved bar); hudMsg = what the panel says about it.
 	let hud = null, hudT = -1e9, liveBars = null, hudMsg = "";
-	const barsNow = () => liveBars || st.data.bars;
+	// 0.4.20: a marked bar that shows another SET than the one its tags were made on (st.away, see "bar sets" below) holds what the
+	// icon reader named there; its slots' keys stay, its tags and slot pictures do not apply
+	let effBase = null, effAway = null, effOut = null;
+	const barsNow = () => {
+		const base = liveBars || st.data.bars, aw = st.away;
+		if (!aw || (liveBars && liveBars.mode !== "moved")) { return base; }
+		if (base !== effBase || aw !== effAway) {
+			effBase = base; effAway = aw;
+			effOut = base.map((b, i) => (aw[i] ? Object.assign({}, b, { away: aw[i].set, slots: b.slots.map((x, c) => ({ ab: aw[i].abs[c] || null, key: x.key || "", pic: null })) }) : b));
+			if (base.foundAt) { effOut.foundAt = base.foundAt; effOut.mode = base.mode; }
+		}
+		return effOut;
+	};
 	const readerBarsOf = (bars) => bars.map((b) => ({ x: b.x, y: b.y, size: b.size, pitch: b.pitch, count: b.slots.length, watch: b.slots.map((x) => (!x.ab ? 0 : (x.ab === "wspec" || x.ab === "eof" ? 2 : 1))) }));
 	// the abilities on one bar of a whole-window picture, by CRUOR's icon reader (icons.js); a slot not recognised stays empty
 	function recogniseBar(b, img) {
@@ -67,6 +79,10 @@
 	function fileSlot(bi, c, style, id, clear) {
 		const b = barsNow()[bi];
 		if (!b) { return; }
+		// 0.4.20: kept per set (barsets.js). Only while every look for the last 3.2 s showed that set's own number on the bar: the
+		// planner names a slot from a picture it took up to 3 s ago, and while the tracker merely HOLDS a number it can no longer
+		// read, that picture may be another set's (the review of 12-10: a magic ability filed under the ranged set).
+		if (b.away != null) { if (sets && sets.okFor(bi, CR.now()) >= 3.2 && sets.note(bi, c, id, clear)) { applyAway(); } return; }
 		const a = autoMap(), k = nearKey(a, b), st = style || "_";
 		a[k] = a[k] && typeof a[k] === "object" ? a[k] : {};
 		a[k][st] = a[k][st] && typeof a[k][st] === "object" ? a[k][st] : {};
@@ -80,6 +96,7 @@
 	function autoFor(bars) {
 		const a = autoMap(), out = {};
 		bars.forEach((b, i) => {
+			if (b.away != null) { return; }                                  // 0.4.20: another set is up: the home set's names do not apply
 			const m = a[nearKey(a, b)];
 			if (!m || typeof m !== "object") { return; }
 			out[i] = {};
@@ -138,43 +155,201 @@
 	function predictRot() {
 		const v = st.data.look.predictRot;
 		if (v === "") { return null; }
-		if (v && v !== "auto") { return st.data.combos[v] ? v : null; }
-		const magic = predictor.style === "magic" || /felca/i.test(st.profileName(st.profileId) || "");
-		return magic && st.data.combos[ROT_LOOP] ? ROT_LOOP : null;
+		let rot = null;
+		if (v && v !== "auto") { rot = st.data.combos[v] ? v : null; }
+		else {
+			const magic = predictor.style === "magic" || /felca/i.test(st.profileName(st.profileId) || "");
+			rot = magic && st.data.combos[ROT_LOOP] ? ROT_LOOP : null;
+		}
+		return rot && loopFits(rot) ? rot : null;                           // 0.4.20: on another bar set, only where its abilities are
+	}
+	// ---- 0.4.20: bar sets (barsets.js) --------------------------------------------------------------------------------------------
+	// His report 12-09: on bar set 15 the loop kept outlining the slots of set 3 ("it should have the same recognition of when i swap to
+	// ranged ... reload nothing"). Every marked bar's set number is read on each look (it rides in the reader's own capture). A bar on
+	// another set than the one its tags were made on is read by its pictures instead: st.away[bar] = { set, abs }, honoured by
+	// CR.slotOf, st.abilityAt, st.readerBars and barsNow(). Predict's loop keeps running there when its abilities are found; else it
+	// steps aside for the planner and comes back by itself. A bar whose number cannot be read behaves exactly as before 0.4.20.
+	// (The independent review of 12-09 shaped the rest: nothing STARTS OVER on a set change. The planner renames the bar in place and
+	// keeps the fight it has seen; the reader takes the change for no press; the loop keeps its lap while it is aside.)
+	const canName = (id) => !!(CR.icons && CR.icons.canName && CR.icons.canName(id));
+	const NO_PEEK = { any: false, first: false, bars: [] };
+	// the home a bar has learned (or lost) is kept with the bar; true = the bar changed
+	function syncHome(i, set) {
+		const b = st.data.bars[i];
+		if (!b) { return false; }
+		if (set == null) { if (b.set == null) { return false; } delete b.set; return true; }
+		if (b.set === set) { return false; }
+		b.set = set;
+		return true;
+	}
+	const sets = CR.BarSets && CR.icons && CR.icons.barNumber ? new CR.BarSets({
+		number: (b) => CR.icons.barNumber((x, y) => reader.px(x, y), b),
+		// (matchAny = every picture, also the two Glacies learned itself, Runic Charge and Smoke Tendrils: on another set the hand
+		// tag for them does not apply. Measured 12-09 on 4,032 slot reads of his two recordings: never a name lost, changed or misplaced.)
+		name: (b, c) => { if (!CR.icons.has()) { return null; } const r = CR.slotRect(b, c); return (CR.icons.matchAny || CR.icons.matchSlot)((x, y) => reader.px(x, y), r[0], r[1], r[2]).id; },
+		canName, family: (id) => CR.family(id),
+		load: () => { try { return JSON.parse(localStorage.getItem(st.profileKey("sets")) || "{}"); } catch (e) { return {}; } },
+		save: (m) => { try { localStorage.setItem(st.profileKey("sets"), JSON.stringify(m)); } catch (e) { /* kept for this session only */ } },
+	}) : null;
+	let setsSig = "", awayWas = {}, peekPix = null, peekRes = NO_PEEK;
+	let setsResetT = -1e9;                                   // when the tracker last started over (the outlines wait a moment for its first look)
+	// the bars that are changing their set right now: another number on the newest picture, or seen and not yet read twice
+	function hotBars(ch) { if (!sets) { return []; } const out = []; st.data.bars.forEach((_b, i) => { if (ch.bars.includes(i) || sets.unsettledAt(i)) { out.push(i); } }); return out; }
+	// which marked bar is the style bar: the one with the most combat abilities among the player's own tags (the planner's own rule,
+	// asked of the TAGS, so that a set with nothing combat on it cannot move it)
+	function styleBar() {
+		const P0 = CR.predictCore && CR.predictCore.PRIORITY;
+		if (!P0 || (liveBars && liveBars.mode !== "moved")) { return null; }
+		let best = -1, bestN = 0;
+		st.data.bars.forEach((b, i) => { const k = b.slots.filter((x) => { const a = x.ab && CR.ability(x.ab); return a && P0[a.style]; }).length; if (k > bestN) { bestN = k; best = i; } });
+		return best >= 0 ? best : null;
+	}
+	let asideNow = false;                                    // Predict's loop stepped aside on this look: the planner takes the reader over as it is
+	// where the screen has the marked bars: as marked, or moved as one (checkHud); bars only FOUND on screen are not the marked ones
+	const setsGeo = () => (!liveBars ? st.data.bars : (liveBars.mode === "moved" && liveBars.length === st.data.bars.length ? liveBars : null));
+	// nothing on screen is being read (the look loop stopped, another account was picked, a bar was edited): the marked tags count
+	// (The planner then starts over on the bars as they are: it may still hold the names of a set that was up before.)
+	function setsRest() { st.away = null; awayWas = {}; setsSig = ""; peekPix = null; peekRes = NO_PEEK; predictBars = ""; watchKey = ""; }
+	// Right after a look's picture (the reader itself asks, see wire()): does it show another set number on a bar than the one in
+	// force (any; which bars), and is that the number's first sighting (first)? Asked once a picture.
+	function setsPeek() {
+		if (!sets || !reader.pix || !setsSig) { return NO_PEEK; }
+		if (peekPix !== reader.pix) { peekPix = reader.pix; const g = setsGeo(); peekRes = g ? sets.peek(g, reader.lastOk) : NO_PEEK; }
+		return peekRes;
+	}
+	// Every ability of the rotation that the MARKED bars hold, and that a picture can name, must be found on the bars as they are now.
+	// (What only a hand tag knows is not asked for: a weapon's special has no picture at all, and Runic Charge and Smoke Tendrils
+	// are named on another set when their own learned picture reads, without the loop waiting for them.)
+	function loopFits(name) {
+		if (!st.away) { return true; }
+		// a bar that arrived a moment ago is still being read (a few looks): nothing is started on half its names
+		if (sets && sets.settling()) { return false; }
+		const combo = st.data.combos[name];
+		if (!combo) { return false; }
+		const seen = new Set();
+		for (const p of combo.parts) {
+			for (const x of p.steps) {
+				const id = x.kind === "ab" ? x.ab : (x.kind === "wspec" || x.kind === "eof" ? x.kind : null);
+				if (!id || seen.has(id)) { continue; }
+				seen.add(id);
+				if (!canName(id) || !CR.slotOf(id, true)) { continue; }
+				if (!CR.slotOf(id)) { return false; }
+			}
+		}
+		return true;
+	}
+	// which slots may name a press, by the names in force now (the same rule as reader.setBars), without starting the reader over
+	function watchNow() { reader.setWatch(CR.Reader.flagsOf(st.readerBars())); }
+	function applyAway() {
+		const ov = {}, now = {};
+		let any = false;
+		if (sets) { st.data.bars.forEach((_b, i) => { const a = sets.away(i); if (a) { ov[i] = a; now[i] = a.set; any = true; } }); }
+		st.away = any ? ov : null;
+		const moved = [];                                               // the bars that went away, came home, or changed their away set
+		st.data.bars.forEach((_b, i) => { if ((awayWas[i] || 0) !== (now[i] || 0)) { moved.push(i); } });
+		awayWas = now;
+		if (!brain) { return; }
+		if (!brain.following && predictOn() && predictBars !== "" && !(liveBars && liveBars.mode !== "moved")) {
+			// The planner is running on these very bars. The bars that changed take their names IN PLACE (predict.js renameBar): no
+			// start over, so the fight it has seen stays and the reader goes on. Then the names the tracker read since (an arriving
+			// bar is read over a few looks; an icon dimmed a moment ago).
+			const bars = barsNow(), auto = moved.length ? autoFor(bars) : {};
+			for (const i of moved) { if (bars[i]) { predictor.renameBar(i, bars[i].slots, auto[i] || null); } }
+			let named = false;
+			// (only for a bar whose newest picture shows its own number: one whose number is merely held may be showing another set)
+			for (const k of Object.keys(ov)) { if (sets.okAt(Number(k))) { ov[k].abs.forEach((id, c) => { if (id && predictor.nameSlot(Number(k), c, id)) { named = true; } }); } }
+			if (moved.length || named) { watchKey = ""; }
+		}
+		if (brain.following) {
+			watchNow();
+			// Predict's loop goes on only where its abilities are; else it steps ASIDE (its lap and what it knows of the casts are
+			// kept) and the planner takes over on this very look (loop() below). It comes back by itself, at loop()'s top, once they
+			// are found. While an arriving bar is still being read the loop is left as it is (the names kept from the last visit
+			// are in force), so a set it fits never interrupts it.
+			if (brain.viaPredict && !(sets && sets.settling()) && !predictRot()) { brain.pause(); asideNow = true; }
+		}
+	}
+	function setsTick(now) {
+		if (!sets) { return; }
+		const sig = st.profileId + "|" + JSON.stringify(st.data.bars.map((b) => [b.x, b.y, b.size, b.pitch, b.slots.map((x) => x.ab || 0)]));
+		if (sig !== setsSig) { setsSig = sig; sets.reset(st.data.bars); setsResetT = now; peekPix = null; peekRes = NO_PEEK; applyAway(); }
+		// (a picture is fresh while it is the last look's own: looks may come a second apart on a slow capture)
+		const period = Math.max(55, Math.min(1000, A.interval())) / 1000;
+		const fresh = !!reader.pix && now >= reader.lastOk && now - reader.lastOk <= Math.max(0.5, 2.5 * period);
+		const r = sets.update(now, setsGeo(), { read: fresh, planner: !brain.following && predictOn(), stamp: reader.lastOk });
+		// the home each bar has learned is kept with the bar (also after an Edit that left the bar as it was)
+		let dirty = false;
+		st.data.bars.forEach((_b, i) => { if (syncHome(i, sets.homeOf(i))) { dirty = true; } });
+		if (dirty) { st.save(); }
+		if (r.sets || r.names) { applyAway(); }
+	}
+	// While a bar is changing its set (another number on this picture, or seen and not yet read twice) the names in force on it are
+	// the other set's: its outlines wait (about a quarter second) rather than sit on wrong slots. The strip stays.
+	// (And at a start, until the bars' numbers have been looked at once: a quarter second at most, one look where they cannot be read.)
+	function setsHold(state, ch) {
+		if (!state || !sets || !setsSig) { return state; }
+		const cold = !sets.ready() && !!setsGeo() && CR.now() - setsResetT < 0.6;   // (no picture at all: after that moment, as before 0.4.20)
+		if (!(cold || ch.any || sets.unsettled())) { return state; }
+		const hot = st.data.bars.map((_b, i) => cold || ch.bars.includes(i) || sets.unsettledAt(i));
+		const onHot = (r) => { if (!r) { return false; } const b = CR.barAt(r[0] + 2, r[1] + 2), i = b ? st.data.bars.indexOf(b) : -1; return i >= 0 && hot[i]; };
+		const strip = (x) => (x && onHot(x.rect) ? Object.assign({}, x, { rect: null }) : x);
+		return Object.assign({}, state, { steps: (state.steps || []).map(strip), alt: strip(state.alt),
+			extras: (state.extras || []).filter((x) => !onHot(x.rect)), swaps: (state.swaps || []).filter((x) => !onHot(x.rect)) });
 	}
 	let brain = null, loopT = null, tab = "play", playSet = null, playPart = 0, flash = "";
 	function wire() {
 		brain = new CR.Brain({ slotOf: CR.slotOf, lang, cooling: (ab) => strictCool(ab), cdSec: (ab) => strictSec(ab) });
+		reader.changing = () => setsPeek().first;                          // 0.4.20: a set change is no press (reader.js)
 		reader.onSweep = (ts) => { brain.onSweep(ts); predictor.onSweep(ts); };
 		reader.onIdent = (ts, slot) => {
-			const ab = slot ? st.abilityAt(slot.bar, slot.col) : null;
+			// 0.4.20 (the review of 12-10): a number that shows on a bar which is changing its set right now names nothing: the
+			// names in force there are the other set's (a press on slot 3 of set 15 was booked as set 3's slot 3)
+			const hot = !!slot && hotBars(setsPeek()).includes(slot.bar);
+			const ab = slot && !hot ? st.abilityAt(slot.bar, slot.col) : null;
 			brain.onIdent(ts, ab, !!slot);
-			const pb = slot && !brain.following ? predictor.slots.find((x) => x.bar === slot.bar && x.col === slot.col) : null;
+			const pb = slot && !hot && !brain.following ? predictor.slots.find((x) => x.bar === slot.bar && x.col === slot.col) : null;
 			predictor.onIdent(ts, pb ? pb.ab : ab, !!slot);                    // predict: what sits on that slot now (the bar may have flipped)
 		};
-		CR.debug = { reader, brain, predictor, life, adren, hud: () => ({ hud, liveBars, hudMsg }), decisions, profiles: { fileSlot, autoMap, switchProfile } };                        // for the Help tab's report (and for tests)
+		CR.debug = { reader, brain, predictor, life, adren, hud: () => ({ hud, liveBars, hudMsg }), decisions, profiles: { fileSlot, autoMap, switchProfile }, sets, barsNow: () => barsNow() };                        // for the Help tab's report (and for tests)
 	}
 	function loop() {
 		loopT = null;
 		// 0.4.9: "auto" learns the bar's style from the planner's first looks; once it is magic, Predict hands over to the loop
 		// (loopT is held for that call so follow() does not start a second look loop from inside this one)
+		if (brain.following || predictOn()) { setsTick(CR.now()); }         // 0.4.20: which set each bar shows (the last look's picture)
 		if (!brain.following && predictOn() && predictRot()) { loopT = -1; startPredict(); loopT = null; }
 		// Keep looking until the last press has been named (the look for its number ends up to 0.9 s after the bar went dark): without
 		// this, the last press of a rotation that does not start over was never checked, and a wrong one counted as right.
 		const predicting = !brain.following && predictOn();
-		if (!brain.following && !reader.pending && !predicting) { P.setState(null); clearHealth(); if (tab === "play") { render(); } return; }
+		if (!brain.following && !reader.pending && !predicting) { setsRest(); P.setState(null); clearHealth(); if (tab === "play") { render(); } return; }
 		const t0 = Date.now();
 		if (predicting) {
 			checkHud(CR.now());
 			// the predictor starts over only when the bars' PLACES change (0.3.4: a slot it named itself no longer resets it, and a found bar
 			// that stays put keeps its learning across a weapon-linked flip)
 			const bars = barsNow(), key = JSON.stringify(bars.map((b) => [Math.round(b.x), Math.round(b.y), b.size, b.pitch, b.slots.length])) + (liveBars ? "found" : "marked");
-			if (key !== predictBars) { predictBars = key; reader.setBars(readerBarsOf(bars)); predictor.setBars(bars, autoFor(bars)); adren.reset(); life.reset(); adrV = null; lifeV = null; }
+			if (key !== predictBars) {
+				predictBars = key;
+				// 0.4.20: Predict's loop stepped aside for the planner a moment ago (another bar set is up) and these are the bars the
+				// reader looks at already: it goes on, only which slots may name a press changes, and what it knows of the fight
+				// stays. Every other start is as it always was: the reader, the adrenaline and the life finders anew.
+				const rb = readerBarsOf(bars);
+				if (asideNow && reader.sameBars(rb)) { reader.setWatch(CR.Reader.flagsOf(rb)); } else { reader.setBars(rb); adren.reset(); life.reset(); adrV = null; lifeV = null; }
+				predictor.setBars(bars, autoFor(bars), styleBar()); watchKey = "";
+			}
 		}
+		asideNow = false;
 		reader.sample(CR.now());
+		// 0.4.20: does this very picture show another set number on a bar than the one in force? Then nothing is read from it by the
+		// names in force: no countdown below, no picture for the planner's naming. (setsTick settles the set on the next looks.)
+		const ch = setsPeek();
+		if (ch.any && predicting) { predictor.holdReads(CR.now() + 0.3); }
+		predictor.hotBars = hotBars(ch);                                    // (predict.js readSlots: no countdown is read on these under the names in force)
 		if (brain.following && brain.strict) {
 			const now2 = CR.now();
-			strictCooling(now2);
+			// 0.4.20: while a bar's set number is changing (another number on this picture, or seen and not yet read twice) no
+			// countdown is read: the slots hold another set's abilities, and a number there would be booked as a cast of the old one's
+			if (!ch.any && !(sets && sets.unsettled())) { strictCooling(now2); }
 			// 0.4.11: the loop reads adrenaline every look too (the purple must fit it; the card said "adren: 100%" all fight long before)
 			adrV = adren.read(barsNow(), now2);
 			// 0.4.12: a look that misses the bar keeps the last read for 3 s, then counts 0 % (never "full": the purple must be payable)
@@ -222,7 +397,7 @@
 		if (brain.following) { brain.idle(reader.lastBusy); }
 		let bs = brain.following ? brain.state() : null;
 		if (bs && brain.viaPredict) { bs = Object.assign({}, bs, { title: `${T("Predict")} · ${T("loop")} · ${bs.title}` }); }
-		P.setState(brain.following ? bs : predictState());
+		P.setState(setsHold(brain.following ? bs : predictState(), ch));
 		// A look every `period` from start to start, not `period` after the look ended: a capture that waits for the game's next frame
 		// (Alt1's OpenGL capture) then no longer slows the pace twice. At least 15 ms stay free for the page itself.
 		const period = Math.max(55, Math.min(1000, A.interval()));
@@ -240,7 +415,9 @@
 			if (s0.kind !== "ab" || seen.has(s0.ab)) { continue; }
 			seen.add(s0.ab);
 			const s = CR.slotOf(s0.ab);
-			if (!s) { continue; }
+			// 0.4.20: no slot (now): nothing is known of its countdown, and a number seen when its slot is back is not a new cast
+			// (not while an arriving bar is still being read: its slots get their names over a few looks)
+			if (!s) { if (!(sets && sets.settling())) { coolRun[s0.ab] = 0; coolQuiet[s0.ab] = 0; coolLatch[s0.ab] = false; } continue; }
 			const cd = CR.icons.countdown(px, s.rect[0], s.rect[1], s.rect[2], s0.ab);
 			const on = cd != null && cd >= CR.icons.COUNTDOWN_MIN_PX, run = on ? (coolRun[s0.ab] || 0) + 1 : 0, quiet = coolQuiet[s0.ab] || 0;
 			if (run === 2 && quiet >= 2) { brain.onCoolStart(now, s0.ab); }
@@ -311,6 +488,7 @@
 			el.append(h("span", { class: "bad" }, T("Is this {0}?", st.profileName(guess)) + " "), h("button", { class: "mini", onclick: () => switchProfile(guess) }, T("switch")), " · ");
 		} else if (other) { el.append(h("span", { class: "bad" }, T("Another game window? Open Cruor from the Alt1 toolbar of the game you play.")), " · "); }
 		el.append(h("span", { class: adrV != null ? "" : "bad" }, a), " · " + T("bar: {0} of {1} slots named", named, predictor.slots.length));
+		if (st.away && sets) { const inf = sets.info(); el.append(" · " + Object.keys(st.away).map((i) => T("bar set {0}: {1} of {2} slots read by their pictures", st.away[i].set, inf[i] ? inf[i].named : 0, inf[i] ? inf[i].slots : 0)).join(" · ")); }
 		// 0.3.8: the buffs predict counts (from presses it saw confirmed), and the window coming
 		const ls2 = predictor.last, bl = ls2 && ls2.buffs ? ls2.buffs : [];
 		if (bl.length) {
@@ -364,8 +542,14 @@
 		if (!loopT) { predictBars = ""; hudT = -1e9; loop(); }
 	}
 	// Predict switched off: a rotation Predict was running stops too (one the player followed by hand keeps going)
+	function gearBox(which, text) {
+		const v = Number(text);
+		if (String(text).trim() !== "" && Number.isFinite(v) && v >= 0 && v <= 100) { st.gear[which] = Math.round(v); st.save(); }
+		render();
+	}
 	function predictOff() {
 		if (brain.following && brain.viaPredict) { brain.stop(); }
+		brain.paused = null;                                               // 0.4.20: a loop that stepped aside is not kept for later
 		if (!brain.following) { P.setState(null); P.clear(); }
 	}
 	function follow(viaPredict) {
@@ -375,8 +559,12 @@
 		brain.viaPredict = viaPredict === true;
 		brain.loop = brain.viaPredict || st.data.look.loop !== false;           // Predict's rotation always starts over
 		brain.idleRestart = Number(st.data.look.idleRestart) || 0;
-		reader.setBars(st.readerBars());
-		if (!brain.follow(combo, playPart)) { flash = T("This part has no presses in it."); render(); return; }
+		// 0.4.20: a loop of Predict's that stepped aside for another bar set comes back to its place in the lap, and the reader goes
+		// on (what it knows of the fight stays). Every other start is clean, as it always was.
+		const rb = st.readerBars(), back = brain.viaPredict && !!brain.paused && brain.paused.combo === combo && reader.sameBars(rb);
+		if (back) { reader.setWatch(CR.Reader.flagsOf(rb)); } else { reader.setBars(rb); }
+		if (back && brain.resume(combo, playPart)) { brain.lastSweep = Math.max(brain.lastSweep, reader.lastSweep > -1e8 ? reader.lastSweep : 0); }
+		else if (!brain.follow(combo, playPart)) { flash = T("This part has no presses in it."); render(); return; }
 		st.data.active = { set: playSet, part: playPart }; st.save();
 		predictBars = "";
 		flash = "";
@@ -434,17 +622,20 @@
 		if (!st.pickProfile(id)) { return; }
 		brain.stop(); P.setState(null); P.clear();
 		liveBars = null; hud = null; hudT = -1e9; predictBars = ""; watchKey = ""; forgetAsk = false; deleteAsk = false;
+		setsRest();
 		reader.setBars(st.readerBars());
 		render(); startPredict();
 	}
 	function afterRestore() {
 		brain.stop(); P.setState(null); P.clear();
+		setsRest();
 		reader.setBars(st.readerBars());
 		Object.assign(bw, { step: 0, first: null, last: null, zoom: null, draft: null, edit: -1, msg: "", loose: false, borrowed: false });
 		Object.assign(ed, { set: null, part: 0, sel: -1, unknown: [], readAs: [] });
 		playSet = null; playPart = 0; flash = "";
 	}
 	function refollowIfEdited(name) {                        // the rotation being followed was edited: start it again from its part
+		if (brain.paused && brain.paused.combo && brain.paused.combo.set === name) { brain.paused = null; }   // 0.4.20: one that stepped aside starts clean
 		if (brain.following && brain.combo && brain.combo.set === name) { brain.follow(st.data.combos[name], Math.min(brain.part, st.data.combos[name].parts.length - 1)); }
 	}
 	function idleTexts() {
@@ -557,6 +748,11 @@
 				T("30s burst planner: open with Sunshine / DS / Berserk / NI and maximize window DPS"))),
 			h("div", { class: "row" }, h("label", {}, h("input", { type: "checkbox", checked: L.loopBuild !== false, onchange: (e) => { L.loopBuild = e.target.checked; st.save(); render(); } }),
 				T("the loop looks ahead: it saves and builds adrenaline for the opener (Sunshine) and starts a new lap when the opener is ready again (off: the loop as it was in 0.4.16)"))),
+			// 0.4.20: what this account's gear makes the two special attacks cost (store.js "gear", kept per account)
+			// (a box left empty, or text in it, changes nothing: the number in force is shown again)
+			h("div", { class: "row" }, T("magic: my weapon special costs"), h("input", { type: "number", min: 0, max: 100, value: st.gear.wspec, onchange: (e) => gearBox("wspec", e.target.value) }),
+				T("% adrenaline; my necklace (EoF) special"), h("input", { type: "number", min: 0, max: 100, value: st.gear.eof, onchange: (e) => gearBox("eof", e.target.value) }), "%"),
+			h("p", { class: "dim" }, T("The FSoA special costs 50, or 45 with a ring of vigour. Kept for this account only.")),
 			h("div", { class: "row" }, T("my keys: Incite Fear"), h("input", { class: "key", value: L.keyIncite, onchange: (e) => { L.keyIncite = e.target.value.trim().slice(0, 16); st.save(); } }),
 				T("Exsanguinate"), h("input", { class: "key", value: L.keyExsang, onchange: (e) => { L.keyExsang = e.target.value.trim().slice(0, 16); st.save(); } })),
 			h("h3", {}, T("When it runs")),
@@ -692,7 +888,7 @@
 			out.push(h("h3", {}, T("Your own words")), h("p", { class: "dim" }, T("What you told Cruor about words it did not know. Remove one to be asked again.")));
 			if (mine.length) {
 				out.push(h("div", { class: "row" }, h("span", { class: "dim" }, T("abilities:")),
-					mine.map((c) => btn(`${c.en} \u2715`, () => { st.delCustom(c.id); reader.setBars(st.readerBars()); refollowIfEdited(ed.set); render(); }, "mini"))));
+					mine.map((c) => btn(`${c.en} \u2715`, () => { st.delCustom(c.id); setsRest(); reader.setBars(st.readerBars()); refollowIfEdited(ed.set); render(); }, "mini"))));
 			}
 			if (marked.length) {
 				out.push(h("div", { class: "row" }, h("span", { class: "dim" }, T("swaps and notes:")),
@@ -874,6 +1070,7 @@
 		if (bw.edit >= 0 && bw.edit < st.data.bars.length) { st.data.bars[bw.edit] = bar; } else { st.data.bars.push(bar); }
 		st.save();
 		rememberClient();
+		setsRest();
 		reader.setBars(st.readerBars());
 		P.clear();
 		bw.draft = null; bw.edit = -1; bw.step = full ? 1 : 0; bw.first = bw.last = null;
@@ -901,10 +1098,10 @@
 				out.push(h("div", { class: "barcard" }, h("div", { class: "row" }, h("b", {}, b.name), h("span", { class: "dim grow" }, T("{0} slots, {1} abilities set", b.slots.length, n)))));
 				return;
 			}
-			out.push(h("div", { class: "barcard" }, h("div", { class: "row" }, h("b", {}, b.name), h("span", { class: "dim grow" }, T("{0} slots, {1} abilities set", b.slots.length, n)),
+			out.push(h("div", { class: "barcard" }, h("div", { class: "row" }, h("b", {}, b.name), h("span", { class: "dim grow" }, T("{0} slots, {1} abilities set", b.slots.length, n) + (b.set ? " · " + T("this is bar set {0}", b.set) : "")),
 				btn(T("Test on screen"), () => { if (!P.testBoxes(b.slots.map((_s, c) => CR.slotRect(b, c)), 4000, P.railBox())) { bw.msg = T("Cruor may not draw on the game yet (overlay permission)."); render(); } }, "mini"),
 				btn(T("Edit"), () => { bw.draft = JSON.parse(JSON.stringify({ name: b.name, x: b.x, y: b.y, size: b.size, pitch: b.pitch, count: b.slots.length, slots: b.slots })); bw.edit = i; bw.step = 6; bw.msg = ""; render(); }, "mini"),
-				btn(T("Delete"), () => { st.data.bars.splice(i, 1); st.save(); reader.setBars(st.readerBars()); P.clear(); render(); }, "mini")),
+				btn(T("Delete"), () => { st.data.bars.splice(i, 1); st.save(); setsRest(); reader.setBars(st.readerBars()); P.clear(); render(); }, "mini")),
 			h("div", { class: "strip" }, b.slots.map((s) => (s.ab && CR.ability(s.ab) ? tileFor({ kind: "ab", ab: s.ab }, false, null) : h("span", { class: "tile endcap" }, "·"))))));
 		});
 		if (!st.data.bars.length) { out.push(h("p", { class: "dim" }, T("None yet. Cruor needs to know where your action bar is and what is on it. It takes four clicks."))); }
@@ -912,7 +1109,8 @@
 		if (st.data.bars.length && !bw.draft) {
 			out.push(h("div", { class: "row" }, forgetAsk
 				? [h("span", {}, T("Sure?")), btn(T("Yes"), () => {
-					try { localStorage.removeItem(autoKey()); } catch (e) { /* nothing kept */ }
+					try { localStorage.removeItem(autoKey()); localStorage.removeItem(st.profileKey("sets")); } catch (e) { /* nothing kept */ }
+					setsRest();
 					forgetAsk = false; predictBars = ""; bw.msg = T("Learned names forgotten: Cruor reads your bars again by picture."); render();
 				}, "mini"), btn(T("No"), () => { forgetAsk = false; render(); }, "mini")]
 				: btn(T("Forget the names Cruor learned"), () => { forgetAsk = true; render(); }, "mini", T("the abilities Cruor read on your bars by itself, for this account only"))));
@@ -994,6 +1192,8 @@
 		if (!reader.log.length) { lines.push("  none yet"); }
 		const hd = hud ? `life bar at x=${hud.life.xl} y=${hud.life.y}; action bar at x=${hud.main.x} y=${hud.main.y} size=${hud.main.size}` : "not found";
 		lines.push(`predict: ${st.data.look.predict === false ? "off" : "on"}; screen: ${hd}; reading ${liveBars ? "the bars found on screen" : "the marked bars"}; adrenaline ${adrV == null ? "?" : adrV} %, life ${lifeV == null ? "?" : lifeV} %; style ${predictor.style || "?"} (${predictor.flips} flips)`);
+		// 0.4.20: the bar sets: per marked bar, the set number on screen, the set its tags were made on, and an away set's named slots
+		lines.push("bar sets: " + (sets ? (sets.info().map((x, i) => `bar ${i + 1}: shows ${x.num == null ? "?" : x.num}, tags made on ${x.home == null ? "?" : x.home}${x.away != null ? `, read by picture (${x.named} of ${x.slots} named)` : ""}`).join("; ") || "no bars") : "not read"));
 		// the decision log, in CRUOR's own shape (logs/predict_decisions_YYYYMMDD.jsonl): one JSON line per gold change, oldest first
 		const dl = decisions();
 		lines.push(`predict decisions (JSONL, ${dl.length} lines, oldest first):`);
@@ -1010,6 +1210,8 @@
 			h("p", {}, T("A frame with three pieces on top = your next press, counting the ticks. A closed bright frame = press now. A long tab = the press after, a short tab = the one after that. An ember ring or dot = swap that first. A red chip = you pressed something the rotation did not have next.")),
 			h("h3", {}, T("What it needs")),
 			h("p", {}, T("The cooldown numbers shown on the action bar (game settings), the bar visible, and the game not minimised. Shrink this window when you play: only the top card stays.")),
+			h("h3", {}, T("Bar sets")),
+			h("p", {}, T("The abilities you set in My bars belong to the bar set you marked them on (the number at the bar's right end). When a bar shows another set, Glacies reads that set's abilities from their pictures and remembers them, with nothing to click. The first time on a new set, give it a second out of combat: an icon on cooldown cannot always be read. An ability set by hand that has no picture (a weapon's special, the necklace's special) is only known on its own set.")),
 			h("h3", {}, T("What it does not do")),
 			h("p", {}, T("Cruor only looks at the game and draws on top of it. It cannot press keys or click, it does not choose abilities for you (it follows the text you gave it), and it sends nothing over the internet. Alt1 is not made or endorsed by Jagex: using it is your own choice.")),
 			h("p", { class: "dim" }, `${T("Ability pictures")}: ${CR.ICON_SET}. RuneScape and its images are © Jagex Ltd.`),

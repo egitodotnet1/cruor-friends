@@ -93,11 +93,24 @@
 			// 0.4.18: how long one lap takes with every step cast once, and how many openers it holds (lapOpener)
 			this.lapSecs = this.steps.reduce((n, s) => n + (this.isNote(s) || (s.kind === "ab" && (CR.ability(s.ab) || {}).k === "utility") ? 0 : this.ticksOf(s) * CR.TICK * (s.kind === "basic" ? s.count || 1 : 1)), 0);
 			this.openers = this.steps.reduce((n, s) => n + (this.isOpener(s) ? 1 : 0), 0);
-			this.following = this.nPress > 0;
+			this.following = this.nPress > 0; this.paused = null;
 			this.clear();
 			return this.following;
 		}
-		stop() { this.following = false; this.snap = null; }
+		stop() { this.following = false; this.snap = null; this.paused = null; }
+		// 0.4.20 (the review of 12-09: a detour over a bar set the loop does not fit sent it back to step 1 and made it forget the
+		// specials it had just seen cast): the loop steps ASIDE and comes back. Its place in the lap and what it knows of the casts stay.
+		// (It comes back only to the very rotation it left: one edited meanwhile starts clean. And after more than a lap and a
+		// half aside, what was left of that lap is history: a new one starts, with what the clock still knows of the casts.)
+		sigOf(combo, part) { try { return JSON.stringify(combo.parts.slice(part | 0).map((p) => p.steps.map((s) => [s.kind, s.ab || s.name || "", s.count || 0]))); } catch (e) { return ""; } }
+		pause() { if (!this.following) { return; } this.following = false; this.snap = null; this.paused = { combo: this.combo, part: this.part, at: CR.now(), sig: this.sigOf(this.combo, this.part) }; }
+		resume(combo, part) {
+			const p = this.paused;
+			if (!p || p.combo !== combo || p.part !== (part | 0) || !(this.nPress > 0) || p.sig !== this.sigOf(combo, part)) { return false; }
+			this.paused = null; this.following = true; this.snap = null; this.offplan = null; this.due = CR.now();
+			if (CR.now() - p.at > 90) { this.i = 0; this.basicsLeft = null; this.doneSet = new Set(); this.nearT = {}; this.passed = {}; this.sweepGold = null; }
+			return true;
+		}
 		restart() { if (this.following || this.done) { this.following = this.nPress > 0; this.clear(); } }
 
 		// ---- walking -----------------------------------------------------------------------------------------------------------------
