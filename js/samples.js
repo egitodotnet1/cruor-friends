@@ -50,8 +50,20 @@ CR.SAMPLES = [
 		note_pt: "Endgame do PvME (FSoA, Tumeken's Resplendence) com o especial Legatus no EoF no lugar do especial Roar of Awakening. Smoke Tendrils canaliza 5 ticks. Volta ao Greater Sunshine.",
 		text: "Greater Sunshine > Runic Charge > Greater Sonic Wave > Greater Concentrated Blast > Dragon Breath > Tsunami > FSoA special > Asphyxiate > Wild Magic > Smoke Tendrils > Greater Concentrated Blast > Omnipower > Wild Magic > Legatus EoF > Greater Concentrated Blast > Wild Magic > Asphyxiate > Runic Charge > Greater Concentrated Blast > Wild Magic > Combust > Greater Concentrated Blast > Wild Magic > Dragon Breath > Greater Concentrated Blast > Greater Sonic Wave > Wild Magic > Asphyxiate > Greater Concentrated Blast > Combust > Dragon Breath",
 	},
+	{
+		// 0.4.21: his picture of 12-10 (his ranged dark bow loop, "use that rotation i've attached"), read icon by icon against Glacies' own
+		// icon pictures. The picture starts at GDS with 12 Deathspore stacks; written here from the builder (Deathspore arrows + Piercing >
+		// Greater Ricochet > Piercing) so a cold start builds its stacks first, and Rapid Fire leads back into the builder. Predict runs
+		// this in a loop on ranged (look.predictRot "auto"), as it runs the endgame loop on magic.
+		name: "Sample - Ranged: dark bow loop",
+		how: "Rotation Master way",
+		since: 4,
+		note: "Same gear as the dark bow opener: BoLG; Eldritch crossbow, Gloomfire bow and Dark bow specials in Essence of Finality necklaces; Deathspore and Ful arrows. Loops from Rapid Fire back to the Deathspore builder.",
+		note_pt: "Mesmo equipamento do dark bow opener: BoLG; especiais de Eldritch crossbow, Gloomfire bow e Dark bow em colares Essence of Finality; flechas Deathspore e Ful. Volta do Rapid Fire ao construtor de Deathspore.",
+		text: "{Sample - Ranged: dark bow loop} [Rotation] :item_52299: :piercing_shot: > :grico: > :piercing_shot: > :gdeathsswift: > :imbue_shadows: > :item_53338: :spec: > :item_47470: :eofspec: > :item_53055: :galeshot: > :rapid: > :deadshot: > :item_59943: :eofspec: > :grico: > :item_11235: :eofspec: > :snapshot: > :item_47470: :eofspec: > :snipe: > :shadowtend: > :galeshot: > :rapid: > :snapshot: > :grico: > :piercing_shot: > :item_47470: :eofspec: > :piercing_shot: > :rangedbasic: > :piercing_shot: > :grico: > :galeshot: > :rapid:",
+	},
 ];
-CR.SAMPLES_LEVEL = 3;
+CR.SAMPLES_LEVEL = 4;
 // Put the samples in once (a player who deleted them does not get them back on the next start). "Bring the samples back" (force) adds
 // only the ones that are missing: a sample the player edited is theirs and is never overwritten.
 CR.loadSamples = function (force) {

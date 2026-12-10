@@ -3,7 +3,7 @@
 // Portuguese ability name is only ever one read on a real Portuguese client (abilities.js).
 (function () {
 	const CR = (window.CR = window.CR || {});
-	CR.VERSION = "0.4.20";
+	CR.VERSION = "0.4.21";
 	const PT = {
 		"Predict": "Previsão", "predict: waiting for a fight": "previsão: esperando uma luta",
 		"with no rotation followed, frame my best next ability": "sem rotação seguida, marcar minha melhor próxima habilidade",
@@ -11,7 +11,7 @@
 			"Dourado = a melhor habilidade pronta agora na sua barra; roxo = a outra escolha quando a dourada é uma suprema. Uma rotação que você segue sempre vem primeiro.",
 		"adrenaline {0}%": "adrenalina {0}%", "adrenaline 100+%": "adrenalina 100+%", "adrenaline not found": "adrenalina não encontrada",
 		"Predict ON": "Previsão LIGADA", "Predict OFF": "Previsão DESLIGADA",
-		"loop": "em loop", "Back to step 1": "De volta ao passo 1", "Predict runs": "A previsão usa", "auto: the endgame loop on magic, else best next ability": "auto: o loop endgame na magia, senão a melhor próxima habilidade",
+		"loop": "em loop", "Back to step 1": "De volta ao passo 1", "Predict runs": "A previsão usa", "auto: the endgame loop on magic, the dark bow loop on ranged, else best next ability": "auto: o loop endgame na magia, o loop do dark bow no ranged, senão a melhor próxima habilidade",
 		"best next ability (planner)": "melhor próxima habilidade (planejador)",
 		"bar set {0}: {1} of {2} slots read by their pictures": "barra de ação {0}: {1} de {2} espaços lidos pelas imagens", "this is bar set {0}": "esta é a barra de ação {0}",
 		"Bar sets": "Barras de ação",

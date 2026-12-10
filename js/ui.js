@@ -152,6 +152,8 @@
 	// 0.4.9 (his ask 12-08: "predict should run this in a loop"): the rotation Predict runs, or null = the planner (best next ability).
 	// look.predictRot: "auto" = his Felca endgame rotation on a magic / Felca profile, else the planner; "" = always the planner; a name = that rotation.
 	const ROT_LOOP = "Sample - Magic: Felca endgame 1-min (loop)";
+	// 0.4.21 (his ask 12-10: "update the ... predict ... or use that rotation i've attached"): the ranged loop from his picture
+	const ROT_LOOP_RANGED = "Sample - Ranged: dark bow loop";
 	function predictRot() {
 		const v = st.data.look.predictRot;
 		if (v === "") { return null; }
@@ -159,7 +161,9 @@
 		if (v && v !== "auto") { rot = st.data.combos[v] ? v : null; }
 		else {
 			const magic = predictor.style === "magic" || /felca/i.test(st.profileName(st.profileId) || "");
-			rot = magic && st.data.combos[ROT_LOOP] ? ROT_LOOP : null;
+			if (magic) { rot = st.data.combos[ROT_LOOP] ? ROT_LOOP : null; }
+			// (only on the bars as marked: where the screen shows them elsewhere the planner reads the FOUND bars, the loop could not)
+			else if (predictor.style === "ranged" && !liveBars) { rot = st.data.combos[ROT_LOOP_RANGED] ? ROT_LOOP_RANGED : null; }
 		}
 		return rot && loopFits(rot) ? rot : null;                           // 0.4.20: on another bar set, only where its abilities are
 	}
@@ -205,6 +209,7 @@
 		return best >= 0 ? best : null;
 	}
 	let asideNow = false;                                    // Predict's loop stepped aside on this look: the planner takes the reader over as it is
+	let otherStyle = null;                                   // 0.4.21: { style, n }: looks in a row whose style bar votes another style while the loop runs
 	// where the screen has the marked bars: as marked, or moved as one (checkHud); bars only FOUND on screen are not the marked ones
 	const setsGeo = () => (!liveBars ? st.data.bars : (liveBars.mode === "moved" && liveBars.length === st.data.bars.length ? liveBars : null));
 	// nothing on screen is being read (the look loop stopped, another account was picked, a bar was edited): the marked tags count
@@ -343,6 +348,24 @@
 		// 0.4.20: does this very picture show another set number on a bar than the one in force? Then nothing is read from it by the
 		// names in force: no countdown below, no picture for the planner's naming. (setsTick settles the set on the next looks.)
 		const ch = setsPeek();
+		// 0.4.21: the planner does not look while Predict's loop runs, so it never saw the style bar flip (the ranged loop kept its golds on
+		// a melee bar). Its own colour vote is read here on the reader's newest look: two looks in a row of ANOTHER style and its style is
+		// let go and the loop steps aside HERE (its lap kept; the review of 12-10: the step-aside in applyAway runs only on a set change),
+		// and the planner's next look reads the new style by flip(). Flipping back brings the loop back by itself (loop()'s top). A look
+		// taken while a bar changes its set votes nothing (it may show the other set's icons), nor one that does not cover the planner's
+		// slots. Where letting the style go would not step the loop aside (a Felca profile keeps magic), the style is kept as it was.
+		if (brain.following && brain.viaPredict && predictor.style && !ch.any && !(sets && sets.unsettled())) {
+			const s = reader.samples[reader.samples.length - 1];
+			const bs = s && s.lum && s.lum.length === predictor.slots.length ? predictor.barStyle(s) : null;
+			if (bs && bs.style && bs.style !== predictor.style) { otherStyle = otherStyle && otherStyle.style === bs.style ? { style: bs.style, n: otherStyle.n + 1 } : { style: bs.style, n: 1 }; }
+			else if (bs && bs.style) { otherStyle = null; }
+			if (otherStyle && otherStyle.n >= 2) {
+				otherStyle = null;
+				const was = predictor.style;
+				predictor.style = null;
+				if (!(sets && sets.settling()) && !predictRot()) { brain.pause(); asideNow = true; } else { predictor.style = was; }
+			}
+		} else if (!brain.following || !brain.viaPredict) { otherStyle = null; }
 		if (ch.any && predicting) { predictor.holdReads(CR.now() + 0.3); }
 		predictor.hotBars = hotBars(ch);                                    // (predict.js readSlots: no countdown is read on these under the names in force)
 		if (brain.following && brain.strict) {
@@ -604,7 +627,7 @@
 	function keyFollowTarget() {
 		const isMagic = predictor.style === "magic" || /felca/i.test(st.profileName(st.profileId) || "");
 		// 0.4.9: on magic the endgame loop (his 12-08 picture) comes first; the older Tumeken sample stays as the fallback
-		const list = isMagic ? [ROT_LOOP, "Sample - Magic: Felca Tumeken 1-min (-)"] : ["Sample - Ranged: dark bow opener"];
+		const list = isMagic ? [ROT_LOOP, "Sample - Magic: Felca Tumeken 1-min (-)"] : ["Sample - Ranged: dark bow opener", ROT_LOOP_RANGED];   // matches CRUOR '-' BURST_DARKBOW first
 		return list.find((n) => st.data.combos[n]) || null;
 	}
 	function keyFollow() {
@@ -739,7 +762,7 @@
 				L.predictRot = e.target.value; st.save();
 				if (brain.following && brain.viaPredict) { brain.stop(); P.setState(null); P.clear(); }
 				startPredict(); render(); } },
-				h("option", { value: "auto", selected: (L.predictRot || "auto") === "auto" }, T("auto: the endgame loop on magic, else best next ability")),
+				h("option", { value: "auto", selected: (L.predictRot || "auto") === "auto" }, T("auto: the endgame loop on magic, the dark bow loop on ranged, else best next ability")),
 				h("option", { value: "", selected: L.predictRot === "" }, T("best next ability (planner)")),
 				...st.names().map((n) => h("option", { value: n, selected: L.predictRot === n }, `${T("loop")}: ${n}`)))),
 			h("p", { class: "dim" }, T("Gold = the best ability ready now on your bar; purple = the other choice when the gold one is an ultimate. A rotation you follow always comes first.")),
@@ -1266,7 +1289,7 @@
 		});
 		window.addEventListener("beforeunload", () => { try { P.clear(); } catch (e) { /* closing */ } });
 	}
-	CR.ui = { alt1pressed: onAlt1, render, follow, stop, report, state: { ed, bw }, setTab: (t) => { tab = t; render(); }, pick: (name, part) => { playSet = name; playPart = part | 0; },
+	CR.ui = { alt1pressed: onAlt1, render, follow, stop, report, predictRot, state: { ed, bw }, setTab: (t) => { tab = t; render(); }, pick: (name, part) => { playSet = name; playPart = part | 0; },
 		// 0.4.8: the same two shortcuts, callable from outside this file; armed() = Predict is on (the app's Alt+1 state).
 		keys: { predict: keyPredict, follow: keyFollow, target: keyFollowTarget, armed: () => st.data.look.predict !== false || !!brain.following } };
 	if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", start); } else { start(); }
