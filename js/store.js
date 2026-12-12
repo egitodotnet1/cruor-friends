@@ -331,7 +331,7 @@
 			for (let c = 0; c < b.slots.length; c++) {
 				const s = b.slots[c], ab = aw ? aw.abs[c] : s.ab;
 				if (!ab) { continue; }
-				const hit = { rect: CR.slotRect(b, c), key: s.key || "", pic: aw ? null : s.pic || null };
+				const hit = { rect: CR.slotRect(b, c), key: s.key || "", pic: aw ? null : s.pic || null, bar: bi, col: c };
 				if (ab === id) { return hit; }
 				if (!fam && CR.family(ab) === f) { fam = hit; }
 			}

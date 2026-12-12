@@ -40,7 +40,7 @@
 	let predictBars = "";
 	// 0.3.0: the action bar as the screen shows it. hud = what hud.js found; liveBars = the bars predict reads when the marked ones do not
 	// match the screen (another account's interface, a moved bar); hudMsg = what the panel says about it.
-	let hud = null, hudT = -1e9, liveBars = null, hudMsg = "";
+	let hud = null, hudT = -1e9, hudNextT = -1e9, hudEverMatched = false, hudMiss = 0, liveBars = null, hudMsg = "";
 	// 0.4.20: a marked bar that shows another SET than the one its tags were made on (st.away, see "bar sets" below) holds what the
 	// icon reader named there; its slots' keys stay, its tags and slot pictures do not apply
 	let effBase = null, effAway = null, effOut = null;
@@ -105,18 +105,24 @@
 		return out;
 	}
 	// is the action bar where the marked bars say? At predict's start and every 10 s: one picture of the whole game window
+	// 0.4.22: tooltip occlusion guard — if marked bars already matched or a hover tooltip covers the bars, do not abandon marked mode on
+	// a single occluded frame (prevents tooltips covering the life bar from hijacking liveBars to a red 3D object for 10 s).
 	function checkHud(now) {
-		if (now - hudT < 10) { return; }
-		hudT = now;
+		if (now < hudNextT) { return; }
+		hudT = now; hudNextT = now + 10;
 		const sz = A.size();
 		const img = sz.w ? A.capture(0, 0, sz.w, sz.h) : null;
 		if (!img) { return; }
 		const px = (x, y) => { const i = (y * img.width + x) * 4; return [img.data[i], img.data[i + 1], img.data[i + 2]]; };
 		const ks = Array.from(new Set([st.data.bars.length ? st.data.bars[0].size / 34 : 1, 1]));
 		hud = CR.findHud(px, img.width, img.height, ks, st.data.bars);           // 0.4.2: the marked bars' own spot first
-		if (!hud) { hudMsg = liveBars ? liveBars.mode : "none"; return; }
-		if (CR.hudMatches(st.data.bars, hud)) { if (liveBars) { liveBars = null; predictBars = ""; } hudMsg = ""; return; }
-		if (liveBars && liveBars.foundAt === `${hud.main.x},${hud.main.y}`) { hudMsg = liveBars.mode; return; }
+		if (!hud) { hudMsg = liveBars ? liveBars.mode : "none"; if (!liveBars && hudEverMatched) { hudNextT = now + 1.5; } return; }
+		if (CR.hudMatches(st.data.bars, hud)) { hudEverMatched = true; hudMiss = 0; if (liveBars) { liveBars = null; predictBars = ""; } hudMsg = ""; return; }
+		if (!liveBars && (hudEverMatched || (reader.anyOccluded && reader.anyOccluded()))) {
+			if (reader.anyOccluded && reader.anyOccluded()) { hudNextT = now + 1.5; return; }
+			if (hudMiss < 1) { hudMiss++; hudNextT = now + 1.5; return; }
+		}
+		if (liveBars && liveBars.foundAt === `${hud.main.x},${hud.main.y}`) { hudMsg = liveBars.mode; if (hudMsg === "found") { hudNextT = now + 2.5; } return; }
 		// 0.3.4 (SONET's live run: her marked bars sit 45 px above the real ones since her chat box was resized): when the marked bars are
 		// the screen's bars moved by one offset, they are used moved (every bar, every slot as she set it); else the found bars, read by
 		// picture. Either way the predictor keeps reading every slot by picture every 3 s, as in marked mode.
@@ -131,7 +137,9 @@
 			bars = [hud.main].concat(hud.upper);
 			bars.forEach((b) => { const abs = recogniseBar(b, img) || []; b.slots.forEach((x, c) => { x.ab = abs[c] || null; }); });
 			hudMsg = "found";
+			hudNextT = now + 2.5;
 		}
+		hudMiss = 0;
 		bars.foundAt = `${hud.main.x},${hud.main.y}`; bars.mode = hudMsg;
 		liveBars = bars; predictBars = "";
 	}
@@ -187,7 +195,7 @@
 		return true;
 	}
 	const sets = CR.BarSets && CR.icons && CR.icons.barNumber ? new CR.BarSets({
-		number: (b) => CR.icons.barNumber((x, y) => reader.px(x, y), b),
+		number: (b) => { const g = setsGeo(), bi = g ? g.indexOf(b) : -1; if (bi >= 0 && reader.isBarOccluded && reader.isBarOccluded(bi)) { return null; } return CR.icons.barNumber((x, y) => reader.px(x, y), b); },
 		// (matchAny = every picture, also the two Glacies learned itself, Runic Charge and Smoke Tendrils: on another set the hand
 		// tag for them does not apply. Measured 12-09 on 4,032 slot reads of his two recordings: never a name lost, changed or misplaced.)
 		name: (b, c) => { if (!CR.icons.has()) { return null; } const r = CR.slotRect(b, c); return (CR.icons.matchAny || CR.icons.matchSlot)((x, y) => reader.px(x, y), r[0], r[1], r[2]).id; },
@@ -354,7 +362,9 @@
 		// and the planner's next look reads the new style by flip(). Flipping back brings the loop back by itself (loop()'s top). A look
 		// taken while a bar changes its set votes nothing (it may show the other set's icons), nor one that does not cover the planner's
 		// slots. Where letting the style go would not step the loop aside (a Felca profile keeps magic), the style is kept as it was.
-		if (brain.following && brain.viaPredict && predictor.style && !ch.any && !(sets && sets.unsettled())) {
+		const sbNow = styleBar();
+		const sbOcc = sbNow != null && !!(reader.isBarOccluded && reader.isBarOccluded(sbNow));
+		if (brain.following && brain.viaPredict && predictor.style && !ch.any && !(sets && sets.unsettled()) && !sbOcc) {
 			const s = reader.samples[reader.samples.length - 1];
 			const bs = s && s.lum && s.lum.length === predictor.slots.length ? predictor.barStyle(s) : null;
 			if (bs && bs.style && bs.style !== predictor.style) { otherStyle = otherStyle && otherStyle.style === bs.style ? { style: bs.style, n: otherStyle.n + 1 } : { style: bs.style, n: 1 }; }
@@ -365,7 +375,7 @@
 				predictor.style = null;
 				if (!(sets && sets.settling()) && !predictRot()) { brain.pause(); asideNow = true; } else { predictor.style = was; }
 			}
-		} else if (!brain.following || !brain.viaPredict) { otherStyle = null; }
+		} else if (!brain.following || !brain.viaPredict || sbOcc) { otherStyle = null; }
 		if (ch.any && predicting) { predictor.holdReads(CR.now() + 0.3); }
 		predictor.hotBars = hotBars(ch);                                    // (predict.js readSlots: no countdown is read on these under the names in force)
 		if (brain.following && brain.strict) {
@@ -441,6 +451,8 @@
 			// 0.4.20: no slot (now): nothing is known of its countdown, and a number seen when its slot is back is not a new cast
 			// (not while an arriving bar is still being read: its slots get their names over a few looks)
 			if (!s) { if (!(sets && sets.settling())) { coolRun[s0.ab] = 0; coolQuiet[s0.ab] = 0; coolLatch[s0.ab] = false; } continue; }
+			// 0.4.22: hover tooltip covering this slot -> hold countdown state so white tooltip text never fakes a cast
+			if (typeof s.bar === "number" && reader.isSlotOccluded && reader.isSlotOccluded(s.bar, s.col)) { continue; }
 			const cd = CR.icons.countdown(px, s.rect[0], s.rect[1], s.rect[2], s0.ab);
 			const on = cd != null && cd >= CR.icons.COUNTDOWN_MIN_PX, run = on ? (coolRun[s0.ab] || 0) + 1 : 0, quiet = coolQuiet[s0.ab] || 0;
 			if (run === 2 && quiet >= 2) { brain.onCoolStart(now, s0.ab); }
@@ -562,7 +574,7 @@
 		if (brain.following || !predictOn()) { return; }
 		const rot = predictRot();
 		if (rot) { playSet = rot; playPart = 0; follow(true); return; }        // 0.4.9: Predict = this rotation, in a loop
-		if (!loopT) { predictBars = ""; hudT = -1e9; loop(); }
+		if (!loopT) { predictBars = ""; hudT = -1e9; hudNextT = -1e9; loop(); }
 	}
 	// Predict switched off: a rotation Predict was running stops too (one the player followed by hand keeps going)
 	function gearBox(which, text) {
@@ -644,7 +656,7 @@
 	function switchProfile(id) {
 		if (!st.pickProfile(id)) { return; }
 		brain.stop(); P.setState(null); P.clear();
-		liveBars = null; hud = null; hudT = -1e9; predictBars = ""; watchKey = ""; forgetAsk = false; deleteAsk = false;
+		liveBars = null; hud = null; hudT = -1e9; hudNextT = -1e9; hudEverMatched = false; hudMiss = 0; predictBars = ""; watchKey = ""; forgetAsk = false; deleteAsk = false;
 		setsRest();
 		reader.setBars(st.readerBars());
 		render(); startPredict();

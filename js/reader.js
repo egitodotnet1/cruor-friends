@@ -26,6 +26,7 @@
 		constructor() {
 			this.bars = []; this.slots = []; this.samples = []; this.box = null; this.one = false;
 			this.lastSweep = -1e9; this.pending = null; this.last = null; this.peak = new Float32Array(0); this.watch = new Uint8Array(0); this.known = new Uint8Array(0);
+			this.occludedBars = []; this.occludedSlots = new Uint8Array(0); this.prevOccluded = new Uint8Array(0);
 			this.onSweep = null; this.onIdent = null;
 			this.reads = 0; this.fails = 0; this.lastOk = 0; this.sweeps = 0; this.log = []; this.black = 0; this.lastBusy = 0;
 			this.times = [];                                    // [when, capture ms, whole look ms] of the last looks, for the report
@@ -59,7 +60,7 @@
 				const cwT = Math.max(cw0, Math.ceil(b.x + 14 * b.pitch + 0.75 * S) + 1 - cx);
 				let cyT = Math.min(cy0, Math.round(b.y - 0.15 * S));
 				if (cyT < 0) { cyT = cy0; }
-				this.bars.push({ rx, ry: by0, rw, rh: by1 - by0, cols, first: this.slots.length, cx, cy: cy0, cy0, cyT, cw: cw0, cw0, cwT, ch: bot - cy0, bot });
+				this.bars.push({ x: b.x, y: b.y, size: S, pitch: b.pitch, rx, ry: by0, rw, rh: by1 - by0, cols, first: this.slots.length, cx, cy: cy0, cy0, cyT, cw: cw0, cw0, cwT, ch: bot - cy0, bot });
 				for (let c = 0; c < n; c++) {
 					this.slots.push({ bar: bi, col: c, area: (cols[c][1] - cols[c][0]) * (by1 - by0) });
 					// 0.3.0 (the tester's replay of Felca's fight: 2 of 28 slots set, 15 of 46 sweeps seen): a slot with nothing set still counts
@@ -73,7 +74,13 @@
 			this.known = new Uint8Array(this.slots.length);     // slots seen going dark in a sweep, or getting brighter: their lit look is known
 			this.samples = []; this.pending = null; this.last = null; this.lastSweep = -1e9; this.lastBusy = 0; this.times = [];
 			this.peak = new Float32Array(this.slots.length);      // the brightest each slot has been: "lit" is judged against it
+			this.occludedBars = new Array(this.bars.length).fill(false);
+			this.occludedSlots = new Uint8Array(this.slots.length);
+			this.prevOccluded = new Uint8Array(this.slots.length);
 		}
+		isBarOccluded(bi) { return !!(this.occludedBars && this.occludedBars[bi]); }
+		isSlotOccluded(bi, col) { const b = this.bars[bi]; return !!(b && this.occludedSlots && this.occludedSlots[b.first + col]); }
+		anyOccluded() { return !!(this.occludedBars && this.occludedBars.some(Boolean)); }
 		// The one box that holds every bar's looked-at strip. Bars far apart make it too big to move in one piece: then one capture a bar.
 		// 0.4.20: tail = each bar's strip runs on to its set number. Never at the price of the one-capture look: where the wider box
 		// no longer fits one piece and the plain one does, the plain one is kept (the set numbers are then simply not read).
@@ -117,11 +124,32 @@
 			if (this.one && !whole) { this.fails++; return false; }
 			const pix = [];
 			if (whole) { pix.push({ bin: whole, x: this.box.x, y: this.box.y, w: this.box.w, h: this.box.h }); }
-			for (const b of this.bars) {
+			// 0.4.22: detect RS3 hover tooltips covering a bar by checking inter-slot divider gaps AND the bar's outer top/bottom bezel rows.
+			// A real GCD dims icons only and never alters the outer bar frame; an RS3 tooltip paints flat dark fill (RGB 5..24, spread <= 8)
+			// across both consecutive divider gaps and the top or bottom bezel right outside the icons. Zero hits on clean or GCD-dimmed bars.
+			const occBars = new Array(this.bars.length).fill(false);
+			const occSlots = new Uint8Array(n);
+			const isFlatTT = (bin, sw, sh, x0, x1, y0, y1) => {
+				x0 = Math.max(0, x0); x1 = Math.min(sw, x1); y0 = Math.max(0, y0); y1 = Math.min(sh, y1);
+				if (x1 <= x0 || y1 <= y0) { return false; }
+				let hit = 0, tot = (x1 - x0) * (y1 - y0);
+				for (let y = y0; y < y1; y++) {
+					let i = (y * sw + x0) * 4;
+					for (let x = x0; x < x1; x++, i += 4) {
+						const bl = bin.charCodeAt(i), g = bin.charCodeAt(i + 1), rd = bin.charCodeAt(i + 2);
+						const mn = bl < g ? (bl < rd ? bl : rd) : (g < rd ? g : rd);
+						const mx = bl > g ? (bl > rd ? bl : rd) : (g > rd ? g : rd);
+						if (mn >= 5 && mx <= 24 && mx - mn <= 8) { hit++; }
+					}
+				}
+				return hit * 100 >= 55 * tot;
+			};
+			for (let bi = 0; bi < this.bars.length; bi++) {
+				const b = this.bars[bi];
 				const bin = whole || CR.A.regionRaw(b.cx, b.cy, b.cw, b.ch);
 				if (!bin) { this.fails++; return false; }
 				if (!whole) { pix.push({ bin, x: b.cx, y: b.cy, w: b.cw, h: b.ch }); }
-				const sw = whole ? this.box.w : b.cw, gx = whole ? this.box.x : b.cx, gy = whole ? this.box.y : b.cy;
+				const sw = whole ? this.box.w : b.cw, sh = whole ? this.box.h : b.ch, gx = whole ? this.box.x : b.cx, gy = whole ? this.box.y : b.cy;
 				const oy = b.ry - gy;
 				for (let c = 0; c < b.cols.length; c++) {
 					const x0 = b.cols[c][0] - gx, x1 = b.cols[c][1] - gx;
@@ -141,7 +169,30 @@
 					coln[ci] = cn;
 					if (cn) { col[3 * ci] = cr / cn; col[3 * ci + 1] = cg / cn; col[3 * ci + 2] = cb / cn; }
 				}
+				if (b.cols.length >= 2) {
+					const dy0 = Math.round(b.y + 4) - gy, dy1 = Math.round(b.y + b.size - 4) - gy;
+					const ty0 = Math.round(b.y - 3) - gy, ty1 = Math.round(b.y) - gy;
+					const by0f = Math.round(b.y + b.size + 1) - gy, by1f = Math.round(b.y + b.size + 4) - gy;
+					const gapHit = new Uint8Array(b.cols.length - 1);
+					let gCount = 0;
+					for (let c = 0; c < b.cols.length - 1; c++) {
+						const sx = Math.round(b.x + c * b.pitch);
+						const dx0 = sx + b.size + 1 - gx, dx1 = Math.round(b.x + (c + 1) * b.pitch) - 1 - gx;
+						const fx0 = sx + 4 - gx, fx1 = sx + b.size - 4 - gx;
+						if (isFlatTT(bin, sw, sh, dx0, dx1, dy0, dy1) && (isFlatTT(bin, sw, sh, fx0, fx1, ty0, ty1) || isFlatTT(bin, sw, sh, fx0, fx1, by0f, by1f))) {
+							gapHit[c] = 1; gCount++;
+						}
+					}
+					if (gCount >= 2) {
+						occBars[bi] = true;
+						for (let c = 0; c < b.cols.length; c++) {
+							if ((c > 0 && gapHit[c - 1]) || (c < gapHit.length && gapHit[c])) { occSlots[b.first + c] = 1; }
+						}
+					}
+				}
 			}
+			const prevOcc = this.occludedSlots && this.occludedSlots.length === n ? this.occludedSlots : new Uint8Array(n);
+			this.prevOccluded = prevOcc; this.occludedSlots = occSlots; this.occludedBars = occBars;
 			const c1 = clock();
 			const now = CR.now();
 			t = t == null || now > t ? now : t;
@@ -177,6 +228,7 @@
 			const went = [];
 			if (prev) {
 				for (let i = 0; i < n; i++) {
+					if (occSlots[i] || prevOcc[i]) { continue; }
 					const p = prev.lum[i];
 					if (p > this.peak[i]) { this.peak[i] = p; }
 					if (!this.watch[i]) { continue; }
@@ -191,14 +243,16 @@
 			// It tells a fight that is still going from a fight that ended even when sweeps were missed (see brain.idle).
 			let knownSeen = 0, knownLit = 0;
 			for (let i = 0; i < n; i++) {
-				if (!this.watch[i] || !this.known[i] || lum[i] < FLOOR) { continue; }
+				if (occSlots[i] || !this.watch[i] || !this.known[i] || lum[i] < FLOOR) { continue; }
 				knownSeen++;
 				if (lum[i] >= 0.6 * this.peak[i]) { knownLit++; }
 			}
 			if (knownSeen >= 2 && knownLit === 0) { this.lastBusy = t; }
 			// (Tried 12-05 and dropped: "icons that go BLACK are the bar going away, not a press". On his recordings a real cooldown takes
 			// most icons under the black floor for its first frames: that rule lost 9 of 20 real presses.)
-			if (prev && drops >= Math.max(2, Math.ceil(SHARE * lit)) && drops > rises && t - this.lastSweep > SWEEP_GAP) {
+			const anyOcc = occBars.some(Boolean);
+			const minDrops = Math.max(anyOcc ? 4 : 2, Math.ceil(SHARE * lit));
+			if (prev && drops >= minDrops && drops > rises && t - this.lastSweep > SWEEP_GAP) {
 				// the cooldown started somewhere between the read before and this one
 				const ts = (prev.t + t) / 2;
 				this.finishPending(t, true);
@@ -214,7 +268,7 @@
 				if (!had) { pre.set(prev.white); }
 				// Which slots may name the press: the ones that hold an ability (a special's slot shows no number). See named() for the rest.
 				const cand = new Uint8Array(n);
-				for (let i = 0; i < n; i++) { if (this.watch[i] === 1) { cand[i] = 1; } }
+				for (let i = 0; i < n; i++) { if (this.watch[i] === 1 && !occSlots[i]) { cand[i] = 1; } }
 				this.pending = { at: t, ts, pre, post: new Int16Array(n), seen: 0, cand };
 				if (this.onSweep) { this.onSweep(ts); }
 			} else if (this.pending) {
@@ -224,7 +278,7 @@
 				// unnamed and was taken as the expected step: two wrong steps on the first live run).
 				if (t >= p.at + POST0 && (t <= p.at + POST1 || (p.seen === 0 && t <= p.at + LATE))) {
 					p.seen++;
-					for (let i = 0; i < n; i++) { if (white[i] > p.post[i]) { p.post[i] = white[i]; } }
+					for (let i = 0; i < n; i++) { if (!occSlots[i] && white[i] > p.post[i]) { p.post[i] = white[i]; } }
 					if (t > p.at + POST1 || this.named(p).hit) { this.finishPending(t, false); }   // the number is there: no need to wait
 				} else if (t > p.at + POST1) { this.finishPending(t, false); }
 			}

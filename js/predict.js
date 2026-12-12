@@ -658,18 +658,21 @@
 			this.reader = reader;
 			const s = reader.samples[reader.samples.length - 1], n = this.slots.length;
 			if (!s || s.lum.length !== n) { return null; }
-			const bs = this.barStyle(s);
-			// the very look the bar changes: another style, or the same style with three or more slots now another colour (another preset)
-			// 0.3.5 (SONET's live run: 14 "flips" in a magic-only fight, the names dropping from 12 to 4 at each): only a change of the bar's
-			// STYLE is a flip, as CRUOR's tick clock has it. A preset of the same style is caught by the 3 s picture reading.
-			if (bs.style && bs.style !== this.style) { this.flip(bs.style, bs.sig, s, now); }
+			const mainOcc = !!(reader.isBarOccluded && reader.isBarOccluded(this.main));
+			if (!mainOcc) {
+				const bs = this.barStyle(s);
+				// the very look the bar changes: another style, or the same style with three or more slots now another colour (another preset)
+				// 0.3.5 (SONET's live run: 14 "flips" in a magic-only fight, the names dropping from 12 to 4 at each): only a change of the bar's
+				// STYLE is a flip, as CRUOR's tick clock has it. A preset of the same style is caught by the 3 s picture reading.
+				if (bs.style && bs.style !== this.style) { this.flip(bs.style, bs.sig, s, now); }
+			}
 			// a countdown number changing since about a second ago on any slot that holds an ability
 			let old = null;
 			for (let j = reader.samples.length - 2; j >= 0; j--) { const d = s.t - reader.samples[j].t; if (d >= 0.9) { old = d <= 2.0 ? reader.samples[j] : null; break; } }
 			if (old && old.white.length === n) {
-				for (let i = 0; i < n; i++) { if (this.slots[i].ab && Math.max(s.white[i], old.white[i]) >= 10 && Math.abs(s.white[i] - old.white[i]) >= 4) { this.act.digits = now; break; } }
+				for (let i = 0; i < n; i++) { if (this.slots[i].ab && !(reader.isSlotOccluded && reader.isSlotOccluded(this.slots[i].bar, this.slots[i].col)) && Math.max(s.white[i], old.white[i]) >= 10 && Math.abs(s.white[i] - old.white[i]) >= 4) { this.act.digits = now; break; } }
 			}
-			this.identify(reader, now);
+			if (!(reader.anyOccluded && reader.anyOccluded())) { this.identify(reader, now); }
 			const lit = new Uint8Array(n), cool = new Uint8Array(n);
 			const ls = reader.lastSweep > -1e8 ? reader.lastSweep : 0, inG = ls > 0 && now - ls < GCD + 0.15;
 			this.looksN = (this.looksN || 0) + 1;
@@ -685,6 +688,12 @@
 			}
 			for (let i = 0; i < n; i++) {
 				const v = s.lum[i], sl = this.slots[i];
+				// 0.4.22: slot covered by a hover tooltip -> hold its last cooldown state so tooltip dark bg / white text never fake a cast or poison peak
+				if (reader.isSlotOccluded && reader.isSlotOccluded(sl.bar, sl.col)) {
+					cool[i] = (this.prevCool[i] & 127) >= 2 ? 1 : 0;
+					lit[i] = cool[i] ? 0 : 1;
+					continue;
+				}
 				if (v > this.maxLum[i]) { this.maxLum[i] = v; }
 				if (v >= this.peak[i] * DECAY) { this.wpk[i] = this.peak[i] > 0 ? Math.min(this.wpk[i], s.white[i]) : s.white[i]; this.peak[i] = v; } else { this.peak[i] *= DECAY; }
 				// the countdown number: cruor_icons.Countdowns (5+ white pixels in the number's box that are not the picture's own); without the
